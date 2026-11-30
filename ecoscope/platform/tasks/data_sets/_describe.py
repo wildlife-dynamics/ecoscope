@@ -1,13 +1,16 @@
-from typing import Any
+from typing import Annotated, Any
 
 import pandas as pd
+from pydantic import Field
 from wt_registry import register
+from wt_task.skip import SkippedDependencyFallback
 
 from ecoscope.io.earthranger_utils import unwrap_legacy_choices
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
 from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption, describe_frame
 from ecoscope.platform.connections import EarthRangerSource, as_backends
 from ecoscope.platform.data_sets import get_table_type
+from ecoscope.platform.tasks.data_sets._steps import _skipped_to_empty
 from ecoscope.platform.tasks.io._earthranger import _event_type_schema
 
 _OPTION_KINDS = ("text", "category", "multi_category")
@@ -49,7 +52,7 @@ def _schema_or_empty(client: Any, event_type: str) -> dict:
 
 @register(tags=["io"])
 def describe_event_details(
-    df: AnyDataFrameOrEmpty,
+    df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
     client: EarthRangerSource,
     event_types: list[str] = [],  # noqa: B006
 ) -> list[dict[str, Any]]:
@@ -110,10 +113,12 @@ def _title(value: Any, titles: dict[str, str]) -> Any:
 
 @register(tags=["io"])
 def unpack_event_details(
-    df: AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty,
+    df: Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
     columns: list[dict[str, Any]],
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
     """Replace `event_details` with one column per described field key."""
+    if len(df.columns) == 0:
+        return df
     if "event_details" in df.columns:
         rows = [unwrap_legacy_choices(dict(d)) if isinstance(d, dict) else {} for d in df["event_details"]]
     else:
@@ -160,7 +165,7 @@ def _type_options(api: Any, method: str, kwargs: dict, raw_column: str, display_
 
 @register(tags=["io"])
 def describe_columns(
-    df: AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty,
+    df: Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
     table_type: str,
     client: EarthRangerSource | None = None,
     declared: list[dict[str, Any]] = [],  # noqa: B006
