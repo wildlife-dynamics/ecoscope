@@ -1574,88 +1574,91 @@ def _strip_v2_prefix(ref: str) -> str:
     return ref
 
 
+def _one_of_names(choices: list) -> dict:
+    """{const: title} of a ``oneOf`` choice list. Entries that aren't ``{const, title}`` choices,
+    such as the ``[false]`` EarthRanger serves for a choice list with no choices, are skipped."""
+    return {
+        c["const"]: c.get("title") or c["const"] for c in choices if isinstance(c, dict) and c.get("const") is not None
+    }
+
+
+def _choice_names(client: EarthRangerSource, any_of: list, cache: dict | None = None) -> dict:
+    """{value: title} for a choice field's ``anyOf``: inline ``oneOf`` lists, and ``$ref`` choice
+    lists fetched from the v2 API (once per ref when a ``cache`` is passed)."""
+    enum_names: dict = {}
+    for definition in any_of:
+        if not isinstance(definition, dict):
+            continue
+        ref = definition.get("$ref")
+        if not ref:
+            enum_names.update(_one_of_names(definition.get("oneOf") or []))
+            continue
+        if cache is not None and ref in cache:
+            enum_names.update(cache[ref])
+            continue
+        fetched: dict = {}
+        try:
+            # Strip v2 prefix to avoid double-prefixing in client.api._get. One attempt
+            # only as a ref to a choice list the site doesn't have answers 400 every time.
+            with client.api._use_v2_api():  # type: ignore[attr-defined]
+                ref_schema = client.api._get(  # type: ignore[attr-defined]
+                    _strip_v2_prefix(ref), params={"s_format": "oneOf"}, max_retries=1
+                )
+            fetched = _one_of_names(ref_schema.get("oneOf") or [])
+            # Fallback to parallel enum/enumNames lists
+            if not fetched:
+                fetched = dict(zip(ref_schema.get("enum", []), ref_schema.get("enumNames", [])))
+        except Exception:
+            pass
+        if cache is not None:
+            cache[ref] = fetched
+        enum_names.update(fetched)
+    return enum_names
+
+
+def _canonical_form_schema(client: EarthRangerSource, json_schema: dict, cache: dict | None = None) -> dict:
+    """An EarthRanger form's JSON schema in canonical format: its properties (including those of
+    ``allOf`` conditional blocks) with choice fields given ``enumNames``, and an ordered_keys
+    list derived from the property order. ``cache`` shares fetched choice lists across forms."""
+    properties = json_schema.get("properties", {})
+
+    # Collect properties from allOf conditional blocks.
+    for condition in json_schema.get("allOf", []):
+        for key, prop in condition.get("then", {}).get("properties", {}).items():
+            if key not in properties:
+                properties[key] = dict(prop)
+
+    def add_enum_names(holder: dict) -> None:
+        if any_of := holder.get("anyOf"):
+            if enum_names := _choice_names(client, any_of, cache):
+                holder["enumNames"] = enum_names
+
+    for prop in properties.values():
+        add_enum_names(prop)  # scalar choice field
+        items_def = prop.get("items", {})
+        add_enum_names(items_def)  # multi-select
+        # items.properties — array-of-objects (sub-forms), and multi-selects within them
+        for item_prop in items_def.get("properties", {}).values():
+            add_enum_names(item_prop)
+            add_enum_names(item_prop.get("items", {}))
+
+    return {
+        "properties": properties,
+        "ordered_keys": list(properties.keys()),
+    }
+
+
 def _fetch_v2_schema(client: EarthRangerSource, event_type: str) -> dict:
     """Fetch a v2 event type schema and return in canonical format.
 
     The canonical format uses resolved properties with enumNames and an
     ordered_keys list derived from the property order.
     """
-
-    def _fetch_enum_names(any_of: list) -> dict:
-        enum_names = {}
-        for definition in any_of:
-            ref = definition.get("$ref")
-            if not ref:
-                continue
-            try:
-                # Strip v2 prefix to avoid double-prefixing in client.api._get. One attempt
-                # only as a ref to a choice list the site doesn't have answers 400 every time.
-                ref_schema = client.api._get(  # type: ignore[attr-defined]
-                    _strip_v2_prefix(ref), params={"s_format": "oneOf"}, max_retries=1
-                )
-                for choice in ref_schema.get("oneOf", []):
-                    const = choice.get("const")
-                    title = choice.get("title")
-                    if const is not None:
-                        enum_names[const] = title or const
-                # Fallback to parallel enum/enumNames lists
-                if not enum_names:
-                    for val, label in zip(ref_schema.get("enum", []), ref_schema.get("enumNames", [])):
-                        enum_names[val] = label
-            except Exception:
-                continue
-        return enum_names
-
     with client.api._use_v2_api():  # type: ignore[attr-defined]
         v2_schema = client.api._get(  # type: ignore[attr-defined]
             f"activity/eventtypes/{event_type}/schema"
         )
-        json_schema = v2_schema.get("json", {})
-        properties = json_schema.get("properties", {})
-
-        # Collect properties from allOf conditional blocks.
-        for condition in json_schema.get("allOf", []):
-            for key, prop in condition.get("then", {}).get("properties", {}).items():
-                if key not in properties:
-                    properties[key] = dict(prop)
-
-        # Resolve anyOf/$ref choice references into enumNames dicts
-        for prop in properties.values():
-            # Top-level anyOf — scalar enum fields
-            any_of = prop.get("anyOf")
-            if any_of:
-                enum_names = _fetch_enum_names(any_of)
-                if enum_names:
-                    prop["enumNames"] = enum_names
-
-            items_def = prop.get("items", {})
-
-            # items.anyOf — simple array enum field
-            items_any_of = items_def.get("anyOf")
-            if items_any_of:
-                enum_names = _fetch_enum_names(items_any_of)
-                if enum_names:
-                    items_def["enumNames"] = enum_names
-
-            # items.properties — array-of-objects (sub-forms)
-            for item_prop in items_def.get("properties", {}).values():
-                item_any_of = item_prop.get("anyOf")
-                if item_any_of:
-                    enum_names = _fetch_enum_names(item_any_of)
-                    if enum_names:
-                        item_prop["enumNames"] = enum_names
-                # Multi-select arrays within sub-form fields
-                nested_items_def = item_prop.get("items", {})
-                nested_any_of = nested_items_def.get("anyOf")
-                if nested_any_of:
-                    enum_names = _fetch_enum_names(nested_any_of)
-                    if enum_names:
-                        nested_items_def["enumNames"] = enum_names
-
-    return {
-        "properties": properties,
-        "ordered_keys": list(properties.keys()),
-    }
+    return _canonical_form_schema(client, v2_schema.get("json", {}))
 
 
 def _normalize_v1_schema(v1_schema: dict) -> dict:
@@ -1849,4 +1852,71 @@ def process_events_details(
 
     # Use apply to process each row
     df["event_details"] = df.apply(process_row, axis=1)
+    return df
+
+
+# Leg details column -> the EarthRanger form it answers. Both forms are served on v1 only.
+_PATROL_DETAILS_FORMS = {
+    "patrol_type_details": "activity/patrols/types/{patrol_type}/schema",
+    "patrol_segment_details": "activity/patrols/segments/types/default/schema",
+}
+
+
+@register(tags=["io"])
+def process_patrol_segments_details(
+    df: AnyDataFrame,
+    client: EarthRangerSource,
+    map_to_titles: bool = True,
+    ordered: bool = True,
+) -> AnyDataFrame:
+    """Resolve each patrol leg's details to field titles and display names, the patrol
+    counterpart of `process_events_details`.
+
+    `df` is a legs frame from `get_patrol_segments_from_patrols_df`. `patrol_type_details`
+    resolves against the leg's patrol type form (read from `patrol_type__value` when
+    `add_patrol_type_display_names` has run) and `patrol_segment_details` against the site's
+    shared leg form. Both columns keep their type: JSON strings stay JSON strings. Values with
+    no title in the form (unknown codes, numbers, free text) keep the stored value, and details
+    whose form can't be fetched are left as stored. A frame without those columns (patrol forms
+    not enabled on the site) is returned unchanged.
+    """
+    columns = [c for c in _PATROL_DETAILS_FORMS if c in df.columns]
+    if df.empty or not columns:
+        return df
+    client = as_backends(client)
+    type_column = "patrol_type__value" if "patrol_type__value" in df.columns else "patrol_type"
+
+    forms: dict[str, dict] = {}
+    choices: dict[str, dict] = {}
+
+    def form(path: str) -> dict:
+        if path not in forms:
+            try:
+                document = client.api._get(path)  # type: ignore[attr-defined]
+                forms[path] = _canonical_form_schema(client, document.get("json") or {}, choices)
+            except Exception:
+                forms[path] = {}
+        return forms[path]
+
+    def resolve(raw, path: str | None):
+        details = raw
+        if isinstance(raw, str):
+            try:
+                details = json.loads(raw)
+            except ValueError:
+                return raw
+        if not details or not isinstance(details, dict) or path is None:
+            return raw
+        resolved = _resolve_event_details(details, form(path), map_to_titles=map_to_titles, ordered=ordered)
+        return json.dumps(resolved, ensure_ascii=False, default=str) if isinstance(raw, str) else resolved
+
+    df = df.copy()
+    patrol_types = df[type_column] if type_column in df.columns else pd.Series(None, index=df.index)
+    for column in columns:
+        template = _PATROL_DETAILS_FORMS[column]
+        paths = [
+            template.format(patrol_type=t) if "{patrol_type}" not in template or (isinstance(t, str) and t) else None
+            for t in patrol_types
+        ]
+        df[column] = [resolve(raw, path) for raw, path in zip(df[column], paths)]
     return df

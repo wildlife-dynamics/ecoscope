@@ -2356,6 +2356,37 @@ def test_fetch_v2_schema_ref_not_found():
     assert result["properties"]["broken_field"]["title"] == "Broken"
 
 
+def test_fetch_v2_schema_inline_choices_and_empty_placeholder():
+    """Inline oneOf choices resolve without a fetch; non-choice entries (the `[false]` EarthRanger
+    serves for an empty choice list, here both inline and behind a $ref) are skipped."""
+    mock_client = MockV2Client(
+        get_responses={
+            "activity/eventtypes/test_type/schema": {
+                "json": {
+                    "properties": {
+                        "size": {"title": "Size", "anyOf": [{"oneOf": [{"const": "s", "title": "Small"}, False]}]},
+                        "empty": {"title": "Empty", "anyOf": [{"title": "Empty schema", "oneOf": [False]}]},
+                        "tags": {
+                            "title": "Tags",
+                            "items": {"anyOf": [{"$ref": "/api/v2.0/schemas/choices.json?field=t"}]},
+                        },
+                    }
+                }
+            },
+            "schemas/choices.json?field=t": {"oneOf": [False]},
+        }
+    )
+    result = _fetch_v2_schema(_source(mock_client), "test_type")
+
+    assert result["properties"]["size"]["enumNames"] == {"s": "Small"}
+    assert "enumNames" not in result["properties"]["empty"]
+    assert "enumNames" not in result["properties"]["tags"]["items"]
+    assert [url for url, _ in mock_client.calls] == [
+        "activity/eventtypes/test_type/schema",
+        "schemas/choices.json?field=t",
+    ]
+
+
 def test_process_events_details_example_return_parquet():
     """Validate the cached example-return.parquet is loadable and has expected structure."""
     from importlib.resources import files
