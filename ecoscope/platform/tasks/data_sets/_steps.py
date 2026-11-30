@@ -214,6 +214,40 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
     return {"rows": len(df), "columns": columns, "sample": [dict(zip(names, row)) for row in zip(*cells)]}
 
 
+def run_steps(
+    frame: pd.DataFrame, table_id: str, root_path: str, steps: list[Any], columns: list[dict[str, Any]]
+) -> tuple[pd.DataFrame, list[ColumnDescription]]:
+    """Run `steps` on the table, write its preview, and return the result and its column descriptions.
+
+    Raises `ValueError("step {n}: {error}")` after the preview is written when a step fails.
+    """
+    table_filename(table_id)
+    filename = f"data_sets/preview/{table_id}.json"
+    preview_path, _ = _get_path(root_path, filename)
+
+    described = describe_frame(frame, [ColumnDescription.model_validate(c) for c in columns])
+    entries = [_snapshot(frame, described)]
+    failure = None
+    for number, raw in enumerate(steps, start=1):
+        try:
+            task, kwargs = _parse(raw)
+            if len(frame):
+                frame = _flat(_run(frame, task, kwargs))
+                described = advance_columns(described, task, kwargs, frame)
+        except Exception as e:
+            failure = ValueError(f"step {number}: {e}")
+            entries.append({"rows": None, "columns": [], "sample": [], "error": str(failure)})
+            break
+        entries.append({**_snapshot(frame, described), "error": None})
+
+    if isinstance(preview_path, Path):
+        preview_path.parent.mkdir(parents=True, exist_ok=True)
+    _persist_text(json.dumps({"table_id": table_id, "steps": entries}, allow_nan=False), root_path, filename)
+    if failure is not None:
+        raise failure
+    return frame, described
+
+
 # Tagged `no-cache`: the preview file is written into this run's results folder. A hit
 # would return the frame without writing it, and the run would have no preview.
 @register(tags=["no-cache"])
@@ -308,29 +342,5 @@ def apply_processing_steps(
         GeoDataFrame after steps that keep the geometry, a plain DataFrame once
         summarized.
     """
-    table_filename(table_id)
-    filename = f"data_sets/preview/{table_id}.json"
-    preview_path, _ = _get_path(root_path, filename)
-
-    frame: pd.DataFrame = df
-    described = describe_frame(frame, [ColumnDescription.model_validate(c) for c in columns])
-    entries = [_snapshot(frame, described)]
-    failure = None
-    for number, raw in enumerate(steps, start=1):
-        try:
-            task, kwargs = _parse(raw)
-            if len(frame):
-                frame = _flat(_run(frame, task, kwargs))
-                described = advance_columns(described, task, kwargs, frame)
-        except Exception as e:
-            failure = ValueError(f"step {number}: {e}")
-            entries.append({"rows": None, "columns": [], "sample": [], "error": str(failure)})
-            break
-        entries.append({**_snapshot(frame, described), "error": None})
-
-    if isinstance(preview_path, Path):
-        preview_path.parent.mkdir(parents=True, exist_ok=True)
-    _persist_text(json.dumps({"table_id": table_id, "steps": entries}, allow_nan=False), root_path, filename)
-    if failure is not None:
-        raise failure
+    frame, _ = run_steps(df, table_id, root_path, steps, columns)
     return frame  # type: ignore[return-value]
