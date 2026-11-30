@@ -30,6 +30,8 @@ class DerivedSource(TypedDict):
         BeforeValidator(_skipped_to_empty),
     ]
     columns: NotRequired[list[dict[str, Any]]]
+    # Its registered type: a skipped table starts from that type's built-in columns.
+    table_type: NotRequired[str | None]
 
 
 class DerivedTable(TypedDict):
@@ -119,12 +121,13 @@ def derive_data_set_tables(
 
     Each entry of `tables` is `{table_id, name, source, steps}`: the rows of the built-in
     table `source` before its own steps, run through `steps` as `apply_processing_steps`
-    runs them, with a preview at `data_sets/preview/<table_id>.json`. A source that is
-    skipped or has no rows gives an empty table. A step that fails raises
-    `ValueError("<name>: step <n>: <error>")` after the preview is written.
+    runs them, with a preview at `data_sets/preview/<table_id>.json`. A source with no
+    rows gives an empty table with the columns its steps would give; a skipped source
+    starts from the built-in columns of its `table_type`, when given. A step that fails
+    raises `ValueError("<name>: step <n>: <error>")` after the preview is written.
 
     Args:
-        sources: The built-in tables, each `{frame, columns}`.
+        sources: The built-in tables, each `{frame, columns, table_type?}`.
         root_path: The results folder.
         tables: The derived tables, built in order.
         names: Display names of the built-in tables, returned unchanged.
@@ -139,7 +142,12 @@ def derive_data_set_tables(
         source = sources[item["source"]]
         try:
             frame, described = run_steps(
-                source["frame"], item["table_id"], root_path, item["steps"], source.get("columns", [])
+                source["frame"],
+                item["table_id"],
+                root_path,
+                item["steps"],
+                source.get("columns", []),
+                source.get("table_type"),
             )
         except ValueError as e:
             raise ValueError(f"{item['name']}: {e}") from e

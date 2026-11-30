@@ -5,6 +5,7 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Callable, get_type_hints
 
+import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema
@@ -12,7 +13,7 @@ from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import ColumnDescription, describe_frame
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, describe_frame
 from ecoscope.platform.data_sets import table_filename
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.analysis._summary import summarize_df
@@ -214,10 +215,37 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
     return {"rows": len(df), "columns": columns, "sample": [dict(zip(names, row)) for row in zip(*cells)]}
 
 
+_EMPTY_DTYPES = {"number": "float64", "time": "datetime64[ns, UTC]"}
+
+
+def _empty_frame(described: list[ColumnDescription]) -> pd.DataFrame:
+    """A table with no rows and a column per description, typed by its kind."""
+    frame = pd.DataFrame(
+        {
+            d.name: gpd.GeoSeries([], crs="EPSG:4326")
+            if d.kind == "geometry"
+            else pd.Series(dtype=_EMPTY_DTYPES.get(d.kind, "object"))
+            for d in described
+        }
+    )
+    geometry = next((d.name for d in described if d.kind == "geometry"), None)
+    return frame if geometry is None else gpd.GeoDataFrame(frame, geometry=geometry, crs="EPSG:4326")
+
+
 def run_steps(
-    frame: pd.DataFrame, table_id: str, root_path: str, steps: list[Any], columns: list[dict[str, Any]]
+    frame: pd.DataFrame,
+    table_id: str,
+    root_path: str,
+    steps: list[Any],
+    columns: list[dict[str, Any]],
+    table_type: str | None = None,
 ) -> tuple[pd.DataFrame, list[ColumnDescription]]:
     """Run `steps` on the table, write its preview, and return the result and its column descriptions.
+
+    A table with no rows is not passed to the tasks: each step's rule advances its column
+    descriptions from the step's params, and the table returned is an empty one with the
+    columns the steps would give. A table with no columns at all starts from the built-in
+    columns of `table_type`, when given.
 
     Raises `ValueError("step {n}: {error}")` after the preview is written when a step fails.
     """
@@ -225,8 +253,14 @@ def run_steps(
     filename = f"data_sets/preview/{table_id}.json"
     preview_path, _ = _get_path(root_path, filename)
 
-    described = describe_frame(frame, [ColumnDescription.model_validate(c) for c in columns])
-    entries = [_snapshot(frame, described)]
+    declared = [ColumnDescription.model_validate(c) for c in columns]
+    if len(frame.columns) == 0 and table_type is not None:
+        builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(table_type, [])]
+        named = {c.name for c in builtin}
+        described = [*builtin, *(d for d in declared if d.name not in named)]
+    else:
+        described = describe_frame(frame, declared)
+    entries = [_snapshot(frame if len(frame.columns) else _empty_frame(described), described)]
     failure = None
     for number, raw in enumerate(steps, start=1):
         try:
@@ -234,6 +268,9 @@ def run_steps(
             if len(frame):
                 frame = _flat(_run(frame, task, kwargs))
                 described = advance_columns(described, task, kwargs, frame)
+            elif described:
+                described = advance_columns(described, task, kwargs, None)
+                frame = _empty_frame(described)
         except Exception as e:
             failure = ValueError(f"step {number}: {e}")
             entries.append({"rows": None, "columns": [], "sample": [], "error": str(failure)})
@@ -280,6 +317,12 @@ def apply_processing_steps(
         list[dict[str, Any]],
         Field(description="The table's declared column descriptions", exclude=True),
     ] = [],  # noqa: B006
+    table_type: Annotated[
+        str | None,
+        Field(
+            description="The table's registered type, whose built-in columns a skipped table starts from", exclude=True
+        ),
+    ] = None,
 ) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
     """Run a data set table through a list of task calls, and write a preview of each result.
 
@@ -324,8 +367,11 @@ def apply_processing_steps(
     `add_temporal_index` and a grouped `summarize_df` do, become its leading columns
     before the next step, the preview and the return.
 
-    A table with no rows is not passed to the tasks: each step is still validated, and
-    the table goes through unchanged.
+    A table with no rows is not passed to the tasks: each step is still validated, its
+    column descriptions are advanced from the step's params, and the table returned is
+    an empty one with the columns the steps would give, typed by their kind. A skipped
+    table, which has no columns at all, starts from the built-in columns of
+    `table_type`; without one it goes through unchanged.
 
     Args:
         df: The table's rows. A skipped upstream step is an empty table.
@@ -336,11 +382,13 @@ def apply_processing_steps(
         columns: The table's declared column descriptions, each a `ColumnDescription`
             as a dict. The preview gives each column's kind, role and label, declared
             or inferred, and carries them through each step.
+        table_type: The table's registered type, e.g. `patrol_events`: a skipped table
+            starts from its built-in columns, followed by the declared ones they lack.
 
     Returns:
         The table after the last step, of whatever shape the steps gave it: still a
         GeoDataFrame after steps that keep the geometry, a plain DataFrame once
         summarized.
     """
-    frame, _ = run_steps(df, table_id, root_path, steps, columns)
+    frame, _ = run_steps(df, table_id, root_path, steps, columns, table_type)
     return frame  # type: ignore[return-value]

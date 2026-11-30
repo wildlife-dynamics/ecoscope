@@ -95,6 +95,39 @@ def test_skipped_source_gives_an_empty_derived_table(tmp_path):
     assert [s["rows"] for s in preview(tmp_path, "t")["steps"]] == [0, 0]
 
 
+COUNT_BY_TYPE = step(
+    "summarize_df",
+    groupby_cols=["event_type"],
+    summary_params=[{"display_name": "n", "aggregator": "count", "column": "id"}],
+)
+
+
+def test_skipped_source_with_a_table_type_gives_the_columns_of_its_steps(tmp_path):
+    from wt_task import SKIP_SENTINEL, task
+
+    result = (
+        task(derive_data_set_tables)
+        .validate()
+        .call(
+            sources={"events": {"frame": SKIP_SENTINEL, "table_type": "patrol_events"}},
+            root_path=str(tmp_path),
+            tables=[table("t", "events", COUNT_BY_TYPE)],
+        )
+    )
+    derived = result["tables"]["t"]
+    assert list(derived["frame"].columns) == ["event_type", "n"] and derived["frame"].empty
+    assert [(c["name"], c.get("role")) for c in derived["columns"]] == [("event_type", "event_type"), ("n", None)]
+
+
+def test_empty_source_gives_the_columns_of_its_steps(tmp_path, events):
+    steps = [step("map_columns", rename_columns={"dist_meters": "dist"}), COUNT_BY_TYPE]
+    steps[1]["params"]["summary_params"][0]["column"] = "dist"
+    result = derive(tmp_path, events.iloc[0:0], table("t", "events", *steps))
+    derived = result["tables"]["t"]
+    assert list(derived["frame"].columns) == ["event_type", "n"] and derived["frame"].empty
+    assert [c["kind"] for c in derived["columns"]] == ["text", "number"]
+
+
 def test_empty_source_gives_an_empty_derived_table(tmp_path, events):
     result = derive(tmp_path, events.iloc[0:0], table("t", "events", step("sort_values", column_name="dist_meters")))
     assert result["tables"]["t"]["frame"].empty
@@ -216,3 +249,11 @@ def test_form_schema_has_tables_and_names_but_not_sources_or_root_path():
     assert steps["type"] == "array" and steps["ecoscope:step_tasks"] == processing_step_schemas()
     assert schema["properties"]["names"]["type"] == "object"
     assert schema["properties"]["names"]["additionalProperties"] == {"type": "string"}
+
+
+def test_a_source_table_type_adds_nothing_to_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    schema = jsonschema_from_task_func(derive_data_set_tables)
+    assert schema["required"] == ["sources", "root_path"] and schema.get("$defs", {}) == {}
+    assert "table_type" not in json.dumps(schema)

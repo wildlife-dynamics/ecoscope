@@ -330,6 +330,80 @@ def test_read_returns_a_dataframe_when_it_does_not(ab_root):
     assert not isinstance(read(ab_root, [slot("a")], columns={"a": "a"}), gpd.GeoDataFrame)
 
 
+EVENT_TYPE = {"name": "event_type", "kind": "category", "label": "Event type", "key": "event_type", "source": "builtin"}
+SUMMARIZE = {
+    "task": "summarize_df",
+    "params": {
+        "groupby_cols": ["event_type"],
+        "summary_params": [{"display_name": "n", "aggregator": "count", "column": "time"}],
+    },
+}
+CATEGORY_AND_VALUE = [slot("category", "category"), slot("value", "number")]
+
+
+def test_an_empty_derived_table_reads_with_the_columns_of_its_steps(tmp_path, patrol_events_gdf):
+    from ecoscope.platform.tasks.data_sets import derive_data_set_tables
+
+    root = str(tmp_path)
+    derived = derive_data_set_tables(
+        sources={"events": {"frame": patrol_events_gdf.iloc[0:0], "columns": [EVENT_TYPE]}},
+        root_path=root,
+        tables=[{"table_id": "by_type", "name": "By type", "source": "events", "steps": [SUMMARIZE]}],
+    )
+    gather_data_sets(data_set="d", tables={}, root_path=root, derived=derived)
+    roots = json.dumps({"t": {"url": root, "table_id": "by_type", "columns": {"category": "event_type", "value": "n"}}})
+    df = read_data_set_table(data_set_roots=roots, binding="t", slots=CATEGORY_AND_VALUE)
+    assert list(df.columns) == ["category", "value"] and df.empty
+
+
+def test_an_empty_table_with_steps_reads_with_the_columns_of_its_steps(tmp_path, patrol_events_gdf):
+    from ecoscope.platform.tasks.data_sets import apply_processing_steps
+
+    root = str(tmp_path)
+    frame = apply_processing_steps(
+        df=patrol_events_gdf.iloc[0:0], table_id="events", root_path=root, steps=[SUMMARIZE], columns=[EVENT_TYPE]
+    )
+    manifest = gather_data_sets(
+        data_set="d",
+        tables={"events": {"table_type": "patrol_events", "frame": frame, "allow_generic": True}},
+        root_path=root,
+    )
+    entry = manifest.tables["events"]
+    assert (entry.table_type, entry.rows) == ("table", 0)
+    assert [(c.name, c.kind, c.key) for c in entry.columns] == [
+        ("event_type", "category", "event_type"),
+        ("n", "number", None),
+    ]
+    roots = json.dumps({"t": {"url": root, "table_id": "events"}})
+    df = read_data_set_table(data_set_roots=roots, binding="t", slots=CATEGORY_AND_VALUE)
+    assert list(df.columns) == ["category", "value"] and df.empty
+
+
+def test_a_skipped_table_without_steps_is_still_its_registered_empty_table(tmp_path):
+    from wt_task import SKIP_SENTINEL, task
+
+    from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+    from ecoscope.platform.data_sets import TABLE_TYPES
+    from ecoscope.platform.tasks.data_sets import apply_processing_steps
+
+    root = str(tmp_path)
+    frame = (
+        task(apply_processing_steps)
+        .validate()
+        .call(df=SKIP_SENTINEL, table_id="legs", root_path=root, table_type="patrol_legs")
+    )
+    manifest = gather_data_sets(
+        data_set="d",
+        tables={"legs": {"table_type": "patrol_legs", "frame": frame, "allow_generic": True}},
+        root_path=root,
+    )
+    entry = manifest.tables["legs"]
+    assert (entry.table_type, entry.rows) == ("patrol_legs", 0)
+    assert entry.columns == BUILTIN_COLUMNS["patrol_legs"]
+    written = read_data_set_table(data_set_roots=json.dumps({"legs": root}), binding="legs")
+    assert list(written.columns) == TABLE_TYPES["patrol_legs"].schema.empty_table().column_names
+
+
 def test_slots_is_not_in_the_form_schema():
     props = jsonschema_from_task_func(read_data_set_table)["properties"]
     assert "slots" not in props and "binding" not in props
