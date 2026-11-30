@@ -162,7 +162,7 @@ def test_unpack_leaves_cells_raw_for_a_text_description_that_carries_options(sch
 
 
 class _FakeApi:
-    def get_patrol_types(self):
+    def get_patrol_types(self, include_inactive=False):
         return pd.DataFrame({"value": ["foot"], "display": ["Foot Patrol"]}, index=pd.Index(["u1"], name="id"))
 
     def get_event_types(self):
@@ -239,3 +239,25 @@ def test_builtin_columns_are_not_mutated(fake_client):
     describe_columns(df, table_type="patrol_legs", client=fake_client)
     describe_columns(df, table_type="patrol_events", client=fake_client)
     assert {k: [d.model_dump() for d in v] for k, v in BUILTIN_COLUMNS.items()} == before
+
+
+class _InactiveAwareApi:
+    def get_patrol_types(self, include_inactive=False):
+        values, displays = ["foot"], ["Foot Patrol"]
+        if include_inactive:
+            values.append("old"), displays.append("Old Patrol")
+        return pd.DataFrame({"value": values, "display": displays})
+
+
+def test_inactive_patrol_types_are_declared_options():
+    client = EarthRangerBackends(api=_InactiveAwareApi(), warehouse=None)
+    df = pd.DataFrame({"patrol_type": ["Old Patrol"], "patrol_type__value": ["old"]})
+    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_legs", client=client)}
+    assert {"value": "Old Patrol", "raw": "old", "declared": True} in out["patrol_type"]["options"]
+
+
+def test_api_without_type_list_methods_leaves_options_to_the_data():
+    client = EarthRangerBackends(api=object(), warehouse=None)
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
+    out = describe_columns(df, table_type="patrol_events", client=client)
+    assert out[1]["options"] == [{"value": "sighting", "declared": False}]
