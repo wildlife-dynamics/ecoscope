@@ -1,0 +1,148 @@
+import pandas as pd
+
+from ecoscope.platform.column_roles import ColumnDescription, ColumnOption
+from ecoscope.platform.tasks.data_sets._roles import advance_columns
+from ecoscope.platform.tasks.data_sets._steps import _parse
+
+
+def _col(name, kind, **extra):
+    return ColumnDescription(name=name, kind=kind, label=extra.pop("label", name), source="builtin", **extra)
+
+
+SPECIES = _col(
+    "Species",
+    "category",
+    key="species",
+    label="Species",
+    options=[ColumnOption(value="Lion", raw="lion"), ColumnOption(value="Leopard", raw="leopard")],
+)
+DIST = _col("dist_meters", "number", role="distance", unit="m")
+
+
+def test_filter_and_sort_keep_roles():
+    frame = pd.DataFrame({"Species": ["Lion"], "dist_meters": [1.0]})
+    for task in ("filter_df", "sort_values", "fill_na", "convert_values_to_timezone"):
+        assert advance_columns([SPECIES, DIST], task, {}, frame) == [SPECIES, DIST]
+
+
+def test_map_columns_rename_moves_the_description_and_drop_removes_it():
+    frame = pd.DataFrame({"Animal": ["Lion"]})
+    out = advance_columns(
+        [SPECIES, DIST],
+        "map_columns",
+        {"rename_columns": {"Species": "Animal"}, "drop_columns": ["dist_meters"]},
+        frame,
+    )
+    assert [c.name for c in out] == ["Animal"]
+    assert (out[0].kind, out[0].key, out[0].label) == ("category", "species", "Animal")
+    assert [o.value for o in out[0].options] == ["Lion", "Leopard"]
+
+
+def test_map_columns_rename_keeps_a_label_that_was_not_the_column_name():
+    frame = pd.DataFrame({"distance": [1.0]})
+    relabelled = DIST.model_copy(update={"label": "Distance walked"})
+    out = advance_columns([relabelled], "map_columns", {"rename_columns": {"dist_meters": "distance"}}, frame)
+    assert (out[0].label, out[0].role, out[0].unit) == ("Distance walked", "distance", "m")
+
+
+def test_map_columns_rename_as_the_step_runner_parses_it():
+    _, params = _parse(
+        {"task": "map_columns", "params": {"rename_columns": [{"original_name": "Species", "new_name": "Animal"}]}}
+    )
+    out = advance_columns([SPECIES], "map_columns", params, pd.DataFrame({"Animal": ["Lion"]}))
+    assert (out[0].name, out[0].key) == ("Animal", "species")
+
+
+def test_map_values_rewrites_category_options():
+    frame = pd.DataFrame({"Species": ["Big cat"]})
+    out = advance_columns(
+        [SPECIES],
+        "map_values",
+        {"column_name": "Species", "value_map": {"Lion": "Big cat", "Leopard": "Big cat"}},
+        frame,
+    )
+    assert [o.value for o in out[0].options] == ["Big cat"]
+
+
+def test_add_temporal_index_adds_a_time_bucket_category():
+    frame = pd.DataFrame({"TemporalGrouper_%Y-%m": ["2026-02", "2026-01"], "Species": ["Lion", "Lion"]})
+    out = advance_columns(
+        [SPECIES], "add_temporal_index", {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}]}, frame
+    )
+    bucket = out[0]
+    assert (bucket.kind, bucket.role, bucket.source) == ("category", "time_bucket", "step")
+    assert [o.value for o in bucket.options] == ["2026-01", "2026-02"]
+
+
+def test_summarize_keeps_groupby_and_types_aggregates():
+    frame = pd.DataFrame({"Species": ["Lion"], "total": [10.0], "events": [3]})
+    out = advance_columns(
+        [SPECIES, DIST],
+        "summarize_df",
+        {
+            "groupby_cols": ["Species"],
+            "summary_params": [
+                {"display_name": "total", "aggregator": "sum", "column": "dist_meters"},
+                {"display_name": "events", "aggregator": "count", "column": "dist_meters"},
+            ],
+        },
+        frame,
+    )
+    by = {c.name: c for c in out}
+    assert by["Species"].kind == "category" and by["Species"].key == "species"
+    assert (by["total"].kind, by["total"].role, by["total"].unit, by["total"].source) == (
+        "number",
+        "distance",
+        "m",
+        "step",
+    )
+    assert (by["events"].kind, by["events"].role) == ("number", None)
+
+
+def test_summarize_as_the_step_runner_parses_it():
+    _, params = _parse(
+        {
+            "task": "summarize_df",
+            "params": {
+                "groupby_cols": ["Species"],
+                "summary_params": [{"display_name": "total", "aggregator": "sum", "column": "dist_meters"}],
+            },
+        }
+    )
+    frame = pd.DataFrame({"Species": ["Lion"], "total": [1.0]})
+    out = advance_columns([SPECIES, DIST], "summarize_df", params, frame)
+    assert (out[1].role, out[1].unit) == ("distance", "m")
+
+
+def test_rename_then_summarize_follows_the_new_name():
+    renamed = advance_columns(
+        [SPECIES, DIST],
+        "map_columns",
+        {"rename_columns": {"Species": "Animal"}},
+        pd.DataFrame({"Animal": ["Lion"], "dist_meters": [1.0]}),
+    )
+    out = advance_columns(
+        renamed,
+        "summarize_df",
+        {
+            "groupby_cols": ["Animal"],
+            "summary_params": [{"display_name": "n", "aggregator": "count", "column": "dist_meters"}],
+        },
+        pd.DataFrame({"Animal": ["Lion"], "n": [1]}),
+    )
+    assert (out[0].name, out[0].kind, out[0].key) == ("Animal", "category", "species")
+
+
+def test_task_without_a_rule_keeps_surviving_names_and_infers_new_ones():
+    frame = pd.DataFrame({"Species": ["Lion"], "new": [1]})
+    out = advance_columns([SPECIES, DIST], "some_future_task", {}, frame)
+    assert [c.name for c in out] == ["Species", "new"]
+    assert out[0].key == "species" and out[1].source == "inferred"
+
+
+def test_a_rule_on_params_it_does_not_understand_falls_back():
+    frame = pd.DataFrame({"Species": ["Lion"], "events": [1]})
+    for task in ("map_columns", "map_values", "summarize_df"):
+        out = advance_columns([SPECIES], task, {"rename_columns": 5, "summary_params": None}, frame)
+        assert [c.name for c in out] == ["Species", "events"]
+        assert out[0].key == "species"
