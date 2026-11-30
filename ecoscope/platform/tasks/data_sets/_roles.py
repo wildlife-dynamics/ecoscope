@@ -28,7 +28,7 @@ def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame
     # `retain_columns` gives and a rename's duplicate strategy are then the task's own.
     positions = pd.DataFrame([list(range(len(columns)))], columns=[c.name for c in columns])
     kwargs = {name: value for name, value in params.items() if name != "rename_columns"}
-    mapped = map_columns(df=positions, rename_columns=renames, **kwargs)
+    mapped = map_columns(df=positions, rename_columns=renames, **kwargs)  # type: ignore[arg-type]
     out = []
     for new_name in mapped.columns:
         position = mapped[new_name].iloc[0]
