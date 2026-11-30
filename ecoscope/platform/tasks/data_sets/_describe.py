@@ -146,9 +146,9 @@ def unpack_event_details(
     return pd.concat([out, pd.DataFrame(out_columns, index=df.index)], axis=1)
 
 
-def _type_options(read: Any, raw_column: str, display_column: str) -> list[ColumnOption]:
+def _type_options(api: Any, method: str, kwargs: dict, raw_column: str, display_column: str) -> list[ColumnOption]:
     try:
-        types = read()
+        types = getattr(api, method)(**kwargs)
         return [
             ColumnOption(value=str(row[display_column]), raw=str(row[raw_column]))
             for _, row in types.iterrows()
@@ -170,13 +170,14 @@ def describe_columns(
     by_name = {d.name: d for d in BUILTIN_COLUMNS.get(table_type, [])}
     if client is not None:
         api = as_backends(client).api
-        for name, role, read, raw_column, display_column in (
-            ("patrol_type", "patrol_type", api.get_patrol_types, "value", "display"),
-            ("event_type", "event_type", api.get_event_types, "value", "value"),
+        for name, role, method, kwargs, raw_column, display_column in (
+            ("patrol_type", "patrol_type", "get_patrol_types", {"include_inactive": True}, "value", "display"),
+            ("event_type", "event_type", "get_event_types", {}, "value", "value"),
         ):
             builtin = by_name.get(name)
             if builtin is not None and builtin.role == role:
-                by_name[name] = builtin.model_copy(update={"options": _type_options(read, raw_column, display_column)})
+                options = _type_options(api, method, kwargs, raw_column, display_column)
+                by_name[name] = builtin.model_copy(update={"options": options})
     for d in declared:
         description = ColumnDescription.model_validate(d)
         by_name[description.name] = description
