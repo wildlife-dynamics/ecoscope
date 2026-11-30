@@ -65,13 +65,24 @@ def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame:
     return out
 
 
+def _bucket_values(frame: pd.DataFrame, name: str, time_col: Any) -> list[str]:
+    try:
+        if time_col in frame.columns and pd.api.types.is_datetime64_any_dtype(frame[time_col]):
+            present = frame[name].notna().to_numpy()
+            earliest = frame[time_col][present].groupby(frame[name][present].to_numpy()).min().sort_values()
+            return [str(v) for v in earliest.index]
+    except Exception:
+        pass
+    return sorted(str(v) for v in frame[name].dropna().unique())
+
+
 def _add_temporal_index(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
     known = {c.name for c in columns}
     added = []
     for name in frame.columns:
         if name in known:
             continue
-        values = sorted(str(v) for v in frame[name].dropna().unique())
+        values = _bucket_values(frame, name, _get(params, "time_col"))
         added.append(
             ColumnDescription(
                 name=name,
