@@ -147,3 +147,9 @@ def test_builtin_roles_and_units():
     assert (legs["leg_member_days"].role, legs["leg_member_days"].unit) == ("duration", "d")
     assert _by_name("spatial_feature_groups")["metadata"].kind == "other"
     assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)
+
+
+def test_boolean_junk_status_keeps_its_two_declared_options():
+    df = pd.DataFrame({"junk_status": [True, False, True]})
+    out = describe_frame(df, BUILTIN_COLUMNS["patrol_tracks"])
+    assert [(o.value, o.declared) for o in out[0].options] == [("true", True), ("false", True)]
