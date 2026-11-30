@@ -1869,10 +1869,27 @@ _SHARED_LEG_FORM_PATH = "activity/patrols/segments/types/default/schema"
 
 @register(tags=["io"])
 def process_patrol_segments_details(
-    df: AnyDataFrame,
+    df: Annotated[
+        AnyDataFrame,
+        Field(description="Patrol legs, as returned by `get_patrol_segments_from_patrols_df`."),
+    ],
     client: EarthRangerSource,
-    map_to_titles: bool = True,
-    ordered: bool = True,
+    map_to_titles: Annotated[
+        bool,
+        AdvancedField(
+            default=True,
+            title="Show Field Titles",
+            description="Replace field keys with their titles on the form. Untick to keep the keys.",
+        ),
+    ] = True,
+    ordered: Annotated[
+        bool,
+        AdvancedField(
+            default=True,
+            title="Order As On Form",
+            description="List the fields in the order of the form. Untick to keep the stored order.",
+        ),
+    ] = True,
 ) -> AnyDataFrame:
     """Show each patrol leg's details with field titles and display names instead of stored keys
     and codes. The patrol counterpart of `process_events_details`.
