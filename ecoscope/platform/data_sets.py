@@ -8,7 +8,7 @@ import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 import pyarrow as pa  # type: ignore[import-untyped]
-from pydantic import BaseModel, field_serializer, model_validator
+from pydantic import BaseModel, SerializerFunctionWrapHandler, field_serializer, model_serializer, model_validator
 
 from ecoscope.platform.annotations import CacheableModel
 from ecoscope.platform.codecs import (
@@ -61,6 +61,14 @@ class DataSetTable(BaseModel):
     rows: int
     schema_version: str
     columns: list[ColumnDescription] = []
+    name: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_name(self, handler: SerializerFunctionWrapHandler) -> dict:
+        data = handler(self)
+        if data.get("name") is None:
+            data.pop("name", None)
+        return data
 
     @field_serializer("columns")
     def _drop_unset_fields(self, columns: list[ColumnDescription]) -> list[dict]:
