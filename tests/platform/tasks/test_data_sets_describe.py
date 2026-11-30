@@ -325,3 +325,17 @@ def test_skipped_events_table_keeps_its_type_through_the_whole_chain(schemas, na
     table = manifest.tables["events"]
     assert table.table_type == "patrol_events"
     assert [c.name for c in table.columns] == [d.name for d in BUILTIN_COLUMNS["patrol_events"]]
+
+
+def test_wire_only_inputs_are_not_in_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    expected = {
+        describe_event_details: ({"df", "event_types"}, {"client"}),
+        unpack_event_details: ({"df", "columns"}, set()),
+        describe_columns: ({"df", "declared"}, {"table_type", "client"}),
+    }
+    for task_func, (hidden, shown) in expected.items():
+        properties = jsonschema_from_task_func(task_func)["properties"]
+        assert not hidden & set(properties), task_func.__name__
+        assert shown <= set(properties), task_func.__name__
