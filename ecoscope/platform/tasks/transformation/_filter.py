@@ -114,7 +114,12 @@ def filter_df(
     ] = "",
     reset_index: Annotated[
         bool,
-        Field(description="Number the kept rows 0, 1, 2, ... instead of keeping their index. Default is False."),
+        Field(
+            description=(
+                "Number the kept rows 0, 1, 2, ... instead of keeping their index. Named index levels "
+                "(such as a month added by add_temporal_index) become columns. Default is False."
+            )
+        ),
     ] = False,
     values: Annotated[
         list[Annotated[Operand, WithJsonSchema({"type": "string"})]] | SkipJsonSchema[None],
@@ -134,8 +139,9 @@ def filter_df(
     keeps the rest. `is_any_of` with no `values` keeps nothing, and `is_none_of` with
     none keeps everything. A geometry column can only be tested for emptiness.
 
-    `reset_index` renumbers the kept rows from 0 and drops the old index; it does not
-    keep it as a column.
+    `reset_index` renumbers the kept rows from 0. Named index levels (such as a month
+    added by `add_temporal_index`) become columns; the old unnamed row numbers are
+    dropped rather than kept as an `index` column.
     """
     series = df[column_name]
     kind = column_kind(series)
@@ -183,6 +189,11 @@ def filter_df(
         result_df = df[mask]
 
     if reset_index:
+        # Named levels (e.g. add_temporal_index's month) hold data, so they become columns.
+        # Unnamed levels are only row numbers, which used to come back as an extra column.
+        named = [name for name in result_df.index.names if name is not None]
+        if named:
+            result_df = result_df.reset_index(level=named)
         result_df = result_df.reset_index(drop=True)
 
     return cast(AnyDataFrame, result_df)

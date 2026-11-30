@@ -4,6 +4,9 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point
 
+from ecoscope.platform.indexes import Month, TemporalGrouper
+from ecoscope.platform.tasks.groupby import split_groups
+from ecoscope.platform.tasks.transformation import add_temporal_index
 from ecoscope.platform.tasks.transformation._filter import (
     ComparisonOperator,
     filter_df,
@@ -157,6 +160,39 @@ def test_filter_reset_index_renumbers_without_keeping_the_old_index():
     for _ in range(3):
         result = filter_df(result, "a", ComparisonOperator.GE, "3", reset_index=True)
     assert result.columns.tolist() == ["a"]
+
+
+def test_filter_reset_index_keeps_a_temporal_index_for_split_groups():
+    # add_temporal_index moves the month into a named index level; resetting must keep it
+    # (as a column) so split_groups can still group by it.
+    frame = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(["2022-01-01", "2022-01-02", "2022-02-01", "2022-02-02"]),
+            "value": [1, 2, 3, 4],
+        }
+    )
+    groupers = [TemporalGrouper(temporal_index=Month())]
+    month = groupers[0].index_name
+    indexed = add_temporal_index(frame, time_col="timestamp", groupers=groupers)
+
+    result = filter_df(indexed, "value", ComparisonOperator.GE, "2", reset_index=True)
+
+    assert result.index.tolist() == [0, 1, 2]
+    assert result.columns.tolist() == [month, "timestamp", "value"]
+    groups = dict(split_groups(result, groupers=groupers))
+    assert {key: part["value"].tolist() for key, part in groups.items()} == {
+        ((month, "=", "January"),): [2],
+        ((month, "=", "February"),): [3, 4],
+    }
+
+
+def test_filter_reset_index_keeps_named_levels_and_drops_unnamed_ones():
+    index = pd.MultiIndex.from_tuples([(10, "a"), (11, "b"), (12, "c")], names=[None, "site"])
+    frame = pd.DataFrame({"v": [1, 2, 3]}, index=index)
+    result = filter_df(frame, "v", ComparisonOperator.GE, "2", reset_index=True)
+    assert result.index.tolist() == [0, 1]
+    assert result.columns.tolist() == ["site", "v"]
+    assert result["site"].tolist() == ["b", "c"]
 
 
 def test_filter_without_reset_index_keeps_the_old_index():
