@@ -92,3 +92,27 @@ def test_empty_frame_keeps_declared_descriptions():
         )
     ]
     assert describe_frame(df, declared)[0].kind == "category"
+
+
+def test_all_null_declared_number_keeps_its_declaration():
+    df = pd.DataFrame({"Number of Animals": [None, None]})
+    declared = [
+        ColumnDescription(name="Number of Animals", kind="number", label="Number of Animals", source="earthranger")
+    ]
+    out = describe_frame(df, declared)[0]
+    assert (out.kind, out.source) == ("number", "earthranger")
+
+
+def test_declared_category_with_list_cells_keeps_declared_options():
+    df = pd.DataFrame({"Species": [["Lion"], None]})
+    declared = [
+        ColumnDescription(
+            name="Species",
+            kind="category",
+            label="Species",
+            source="earthranger",
+            options=[ColumnOption(value="Lion", raw="lion")],
+        )
+    ]
+    out = describe_frame(df, declared)[0]
+    assert [(o.value, o.declared) for o in out.options] == [("Lion", True)]
