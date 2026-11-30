@@ -7,7 +7,7 @@ from pydantic import Field, ValidationError
 from wt_registry import register
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import describe_frame
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS, describe_frame
 from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
 from ecoscope.platform.data_sets import (
     GENERIC_TABLE_TYPE,
@@ -136,7 +136,8 @@ def read_data_set_table(
     column_slots = [ColumnSlot.model_validate(s) for s in slots]
     if not column_slots:
         return frame  # type: ignore[return-value]
-    columns = entry.columns or describe_frame(frame, [])
+    builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(entry.table_type, [])]
+    columns = entry.columns or describe_frame(frame, builtin)
     resolved, problems = resolve_slots(column_slots, columns, chosen)
     if problems:
         labels = {s.slot: s.label for s in column_slots}

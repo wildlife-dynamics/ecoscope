@@ -312,6 +312,21 @@ def test_read_infers_columns_when_the_manifest_has_none(ab_root):
     assert df["text"].tolist() == ["x", "y"] and "value" not in df
 
 
+def test_read_of_a_table_without_columns_takes_the_roles_of_its_table_type(tmp_path):
+    root = str(tmp_path)
+    gather_data_sets(data_set="d", tables=typed({"patrol_tracks": pd.DataFrame()}), root_path=root)
+    p = tmp_path / "data_sets" / "manifest.json"
+    m = json.loads(p.read_text())
+    del m["tables"]["patrol_tracks"]["columns"]
+    p.write_text(json.dumps(m))
+    df = read_data_set_table(
+        data_set_roots=json.dumps({"patrol_tracks": root}),
+        binding="patrol_tracks",
+        slots=[slot("distance", "number", role="distance")],
+    )
+    assert "distance" in df.columns and "dist_meters" not in df.columns
+
+
 def test_read_returns_a_geodataframe_when_the_table_has_geometry(generic_root):
     gdf = read_data_set_table(
         data_set_roots=bound(generic_root, "sightings", "s"), binding="s", slots=[slot("kind", "category")]
