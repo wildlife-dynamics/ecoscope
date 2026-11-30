@@ -1856,8 +1856,9 @@ def process_events_details(
 
 
 def _patrol_type_form_path(patrol_type: str) -> str:
-    """The patrol type's form, which ``patrol_type_details`` answers. v1 only: EarthRanger has no
-    v2 patrol routes."""
+    """The patrol type's form, which ``patrol_type_details`` answers, looked up by the type's
+    value. v1 only: EarthRanger has no v2 patrol routes. A deactivated type answers 404 unless
+    the request has ``include_inactive=true``."""
     return f"activity/patrols/types/{patrol_type}/schema"
 
 
@@ -1916,7 +1917,8 @@ def process_patrol_segments_details(
     def form(path: str) -> dict:
         if path not in forms:
             try:
-                document = client.api._get(path)  # type: ignore[attr-defined]
+                # Legs can be from a patrol type deactivated since; the leg form ignores the flag.
+                document = client.api._get(path, params={"include_inactive": "true"})  # type: ignore[attr-defined]
                 forms[path] = _canonical_form_schema(client, document.get("json") or {}, choices)
             except Exception:
                 forms[path] = {}

@@ -76,9 +76,10 @@ CHOICES = {
 class FakeER:
     """EarthRanger API double: forms answer on v1, choice lists on v2, anything else 404s."""
 
-    def __init__(self, forms=None, choices=None):
+    def __init__(self, forms=None, choices=None, inactive_types=()):
         self.forms = FORMS if forms is None else forms
         self.choices = CHOICES if choices is None else choices
+        self.inactive_types = inactive_types  # their forms 404 without include_inactive=true
         self.calls: list[tuple[str, bool]] = []
         self._v2 = False
 
@@ -95,6 +96,9 @@ class FakeER:
 
         self.calls.append((path, self._v2))
         found = (self.choices if self._v2 else self.forms).get(path)
+        hidden = any(path == f"activity/patrols/types/{t}/schema" for t in self.inactive_types)
+        if hidden and (params or {}).get("include_inactive") != "true":
+            found = None
         if found is None:
             raise ERClientNotFound(f"404: {path}")
         if isinstance(found, Exception):
@@ -193,6 +197,11 @@ def test_uses_the_type_value_after_display_names_were_added():
     assert json.loads(out["patrol_type_details"].iloc[0]) == {"Terrain": "Hilly"}
     assert (TYPE_FORM, False) in er.calls
     assert out["patrol_type"].iloc[0] == "Foot Patrol"
+
+
+def test_deactivated_patrol_type_form_is_still_read():
+    out, _ = _run(_legs(type_details={"terrain": "hill"}), FakeER(inactive_types=("foot",)))
+    assert json.loads(out["patrol_type_details"].iloc[0]) == {"Terrain": "Hilly"}
 
 
 def test_unreachable_forms_keep_details_as_stored():
