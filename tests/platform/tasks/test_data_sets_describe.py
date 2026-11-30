@@ -1,7 +1,13 @@
 import pandas as pd
 import pytest
 
-from ecoscope.platform.tasks.data_sets._describe import describe_event_details, unpack_event_details
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+from ecoscope.platform.connections import EarthRangerBackends
+from ecoscope.platform.tasks.data_sets._describe import (
+    describe_columns,
+    describe_event_details,
+    unpack_event_details,
+)
 
 SIGHTING = {
     "properties": {
@@ -153,3 +159,83 @@ def test_unpack_leaves_cells_raw_for_a_text_description_that_carries_options(sch
     df = _events([["1", "a", "t", {"k": "x"}], ["2", "b", "t", {"k": "y"}]])
     out = unpack_event_details(df, describe_event_details(df, client=None))
     assert out["K"].tolist() == ["x", "y"]
+
+
+class _FakeApi:
+    def get_patrol_types(self):
+        return pd.DataFrame({"value": ["foot"], "display": ["Foot Patrol"]}, index=pd.Index(["u1"], name="id"))
+
+    def get_event_types(self):
+        return pd.DataFrame({"value": ["sighting"], "display": ["Sighting"], "id": ["e1"]})
+
+
+class _FailingApi:
+    def get_patrol_types(self):
+        raise RuntimeError("boom")
+
+    def get_event_types(self):
+        raise RuntimeError("boom")
+
+
+@pytest.fixture
+def fake_client():
+    return EarthRangerBackends(api=_FakeApi(), warehouse=None)
+
+
+@pytest.fixture
+def failing_client():
+    return EarthRangerBackends(api=_FailingApi(), warehouse=None)
+
+
+def test_builtin_roles_then_declared_then_inferred():
+    df = pd.DataFrame({"id": ["1"], "event_type": ["sighting"], "Species": ["Lion"], "note": ["x"]})
+    declared = [
+        {
+            "name": "Species",
+            "kind": "category",
+            "label": "Species",
+            "key": "species",
+            "source": "earthranger",
+            "options": [{"value": "Lion", "raw": "lion"}],
+        }
+    ]
+    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_events", declared=declared)}
+    assert (out["id"]["role"], out["id"]["source"]) == ("event_id", "builtin")
+    assert out["Species"]["source"] == "earthranger"
+    assert (out["note"]["kind"], out["note"]["source"]) == ("text", "inferred")
+    assert list(out) == ["id", "event_type", "Species", "note"]
+
+
+def test_patrol_type_options_hold_display_names(fake_client):
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "patrol_type__value": ["foot"]})
+    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_legs", client=fake_client)}
+    assert out["patrol_type"]["options"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
+
+
+def test_event_type_options_hold_the_stored_value(fake_client):
+    df = pd.DataFrame({"event_type": ["sighting"]})
+    out = describe_columns(df, table_type="patrol_events", client=fake_client)[0]
+    assert out["options"][0]["value"] == "sighting" and out["options"][0]["raw"] == "sighting"
+
+
+def test_type_lists_that_cannot_be_read_leave_options_to_the_data(failing_client):
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"]})
+    out = describe_columns(df, table_type="patrol_legs", client=failing_client)[0]
+    assert out["options"] == [{"value": "Foot Patrol", "declared": False}]
+
+
+def test_unknown_table_type_is_described_by_inference():
+    assert describe_columns(pd.DataFrame({"n": [1]}), table_type="table")[0]["source"] == "inferred"
+
+
+def test_misspelled_table_type_fails_loudly():
+    with pytest.raises(Exception, match="unknown table type"):
+        describe_columns(pd.DataFrame({"n": [1]}), table_type="patrol_event")
+
+
+def test_builtin_columns_are_not_mutated(fake_client):
+    before = {k: [d.model_dump() for d in v] for k, v in BUILTIN_COLUMNS.items()}
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
+    describe_columns(df, table_type="patrol_legs", client=fake_client)
+    describe_columns(df, table_type="patrol_events", client=fake_client)
+    assert {k: [d.model_dump() for d in v] for k, v in BUILTIN_COLUMNS.items()} == before

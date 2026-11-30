@@ -5,8 +5,9 @@ from wt_registry import register
 
 from ecoscope.io.earthranger_utils import unwrap_legacy_choices
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import ColumnDescription, ColumnOption
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption, describe_frame
 from ecoscope.platform.connections import EarthRangerSource, as_backends
+from ecoscope.platform.data_sets import get_table_type
 from ecoscope.platform.tasks.io._earthranger import _event_type_schema
 
 _OPTION_KINDS = ("text", "category", "multi_category")
@@ -143,3 +144,40 @@ def unpack_event_details(
     if not out_columns:
         return out
     return pd.concat([out, pd.DataFrame(out_columns, index=df.index)], axis=1)
+
+
+def _type_options(read: Any, raw_column: str, display_column: str) -> list[ColumnOption]:
+    try:
+        types = read()
+        return [
+            ColumnOption(value=str(row[display_column]), raw=str(row[raw_column]))
+            for _, row in types.iterrows()
+            if pd.notna(row[raw_column]) and pd.notna(row[display_column])
+        ]
+    except Exception:
+        return []
+
+
+@register(tags=["io"])
+def describe_columns(
+    df: AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty,
+    table_type: str,
+    client: EarthRangerSource | None = None,
+    declared: list[dict[str, Any]] = [],  # noqa: B006
+) -> list[dict[str, Any]]:
+    """Describe every column of `df` from built-in roles, declared descriptions, then inference."""
+    get_table_type(table_type)
+    by_name = {d.name: d for d in BUILTIN_COLUMNS.get(table_type, [])}
+    if client is not None:
+        api = as_backends(client).api
+        for name, role, read, raw_column, display_column in (
+            ("patrol_type", "patrol_type", api.get_patrol_types, "value", "display"),
+            ("event_type", "event_type", api.get_event_types, "value", "value"),
+        ):
+            builtin = by_name.get(name)
+            if builtin is not None and builtin.role == role:
+                by_name[name] = builtin.model_copy(update={"options": _type_options(read, raw_column, display_column)})
+    for d in declared:
+        description = ColumnDescription.model_validate(d)
+        by_name[description.name] = description
+    return [d.model_dump(exclude_none=True) for d in describe_frame(df, list(by_name.values()))]
