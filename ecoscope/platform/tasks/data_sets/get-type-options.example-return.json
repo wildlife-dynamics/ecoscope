@@ -1,0 +1,15 @@
+{
+  "patrol_type": [
+    {"value": "Ecoscope Leg Test", "raw": "ecoscope_leg_test", "declared": true},
+    {"value": "Ecoscope Patrol", "raw": "ecoscope_patrol", "declared": true}
+  ],
+  "event_type": [
+    {"value": "bird_sighting_rep", "raw": "bird_sighting_rep", "declared": true},
+    {"value": "elephant_sigthing_test", "raw": "elephant_sigthing_test", "declared": true},
+    {"value": "fire_rep", "raw": "fire_rep", "declared": true},
+    {"value": "hwc_rep", "raw": "hwc_rep", "declared": true},
+    {"value": "injured_animal_rep", "raw": "injured_animal_rep", "declared": true},
+    {"value": "poacher_camp_rep", "raw": "poacher_camp_rep", "declared": true},
+    {"value": "wildlife_sighting_rep", "raw": "wildlife_sighting_rep", "declared": true}
+  ]
+}

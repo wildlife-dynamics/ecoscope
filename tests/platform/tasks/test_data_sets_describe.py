@@ -1,11 +1,12 @@
 import pandas as pd
 import pytest
 
-from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption
 from ecoscope.platform.connections import EarthRangerBackends
 from ecoscope.platform.tasks.data_sets._describe import (
     describe_columns,
     describe_event_details,
+    get_type_options,
     unpack_event_details,
 )
 
@@ -207,21 +208,45 @@ def test_builtin_roles_then_declared_then_inferred():
 
 
 def test_patrol_type_options_hold_display_names(fake_client):
-    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "patrol_type__value": ["foot"]})
-    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_legs", client=fake_client)}
-    assert out["patrol_type"]["options"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
+    assert get_type_options(fake_client)["patrol_type"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
 
 
 def test_event_type_options_hold_the_stored_value(fake_client):
+    assert get_type_options(fake_client)["event_type"] == [{"value": "sighting", "raw": "sighting", "declared": True}]
+
+
+def test_type_options_are_set_on_the_matching_builtin_columns(fake_client):
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "patrol_type__value": ["foot"]})
+    out = {
+        c["name"]: c for c in describe_columns(df, table_type="patrol_legs", type_options=get_type_options(fake_client))
+    }
+    assert out["patrol_type"]["options"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
     df = pd.DataFrame({"event_type": ["sighting"]})
-    out = describe_columns(df, table_type="patrol_events", client=fake_client)[0]
-    assert out["options"][0]["value"] == "sighting" and out["options"][0]["raw"] == "sighting"
+    out = describe_columns(df, table_type="patrol_events", type_options=get_type_options(fake_client))[0]
+    assert out["options"] == [{"value": "sighting", "raw": "sighting", "declared": True}]
 
 
-def test_type_lists_that_cannot_be_read_leave_options_to_the_data(failing_client):
-    df = pd.DataFrame({"patrol_type": ["Foot Patrol"]})
-    out = describe_columns(df, table_type="patrol_legs", client=failing_client)[0]
-    assert out["options"] == [{"value": "Foot Patrol", "declared": False}]
+def test_type_lists_that_cannot_be_read_are_empty(failing_client):
+    assert get_type_options(failing_client) == {"patrol_type": [], "event_type": []}
+
+
+class _HalfFailingApi(_FakeApi):
+    def get_event_types(self):
+        raise RuntimeError("boom")
+
+
+def test_one_type_list_failing_leaves_the_other_intact():
+    out = get_type_options(EarthRangerBackends(api=_HalfFailingApi(), warehouse=None))
+    assert out == {"patrol_type": [{"value": "Foot Patrol", "raw": "foot", "declared": True}], "event_type": []}
+
+
+@pytest.mark.parametrize("type_options", [{}, {"patrol_type": [], "event_type": []}])
+def test_no_type_options_leave_options_to_the_data(type_options):
+    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
+    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_legs", type_options=type_options)}
+    assert out["patrol_type"]["options"] == [{"value": "Foot Patrol", "declared": False}]
+    out = describe_columns(df, table_type="patrol_events", type_options=type_options)
+    assert out[1]["options"] == [{"value": "sighting", "declared": False}]
 
 
 def test_unknown_table_type_is_described_by_inference():
@@ -236,8 +261,8 @@ def test_misspelled_table_type_fails_loudly():
 def test_builtin_columns_are_not_mutated(fake_client):
     before = {k: [d.model_dump() for d in v] for k, v in BUILTIN_COLUMNS.items()}
     df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
-    describe_columns(df, table_type="patrol_legs", client=fake_client)
-    describe_columns(df, table_type="patrol_events", client=fake_client)
+    describe_columns(df, table_type="patrol_legs", type_options=get_type_options(fake_client))
+    describe_columns(df, table_type="patrol_events", type_options=get_type_options(fake_client))
     assert {k: [d.model_dump() for d in v] for k, v in BUILTIN_COLUMNS.items()} == before
 
 
@@ -251,16 +276,89 @@ class _InactiveAwareApi:
 
 def test_inactive_patrol_types_are_declared_options():
     client = EarthRangerBackends(api=_InactiveAwareApi(), warehouse=None)
-    df = pd.DataFrame({"patrol_type": ["Old Patrol"], "patrol_type__value": ["old"]})
-    out = {c["name"]: c for c in describe_columns(df, table_type="patrol_legs", client=client)}
-    assert {"value": "Old Patrol", "raw": "old", "declared": True} in out["patrol_type"]["options"]
+    assert {"value": "Old Patrol", "raw": "old", "declared": True} in get_type_options(client)["patrol_type"]
 
 
-def test_api_without_type_list_methods_leaves_options_to_the_data():
+def test_api_without_type_list_methods_gives_two_empty_lists():
     client = EarthRangerBackends(api=object(), warehouse=None)
-    df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
-    out = describe_columns(df, table_type="patrol_events", client=client)
-    assert out[1]["options"] == [{"value": "sighting", "declared": False}]
+    assert get_type_options(client) == {"patrol_type": [], "event_type": []}
+
+
+def _tags(task_func):
+    from wt_registry import get_registry
+
+    (entry,) = [
+        e
+        for e in get_registry().values()
+        if e.function_name == task_func.__name__ and e.module_path == task_func.__module__
+    ]
+    return entry.metadata.tags
+
+
+def test_only_the_earthranger_reads_are_io_tasks():
+    assert "io" in _tags(describe_event_details) and "io" in _tags(get_type_options)
+    assert "io" not in _tags(unpack_event_details) and "io" not in _tags(describe_columns)
+
+
+def _mock_return(task_func):
+    from wt_task.testing import create_func_magicmock
+
+    return create_func_magicmock("ecoscope.platform.tasks.data_sets", task_func.__name__)()
+
+
+def test_io_tasks_have_an_example_return_of_their_return_type():
+    import inspect
+
+    from pydantic import TypeAdapter
+
+    for task_func in (describe_event_details, get_type_options):
+        example = _mock_return(task_func)
+        TypeAdapter(inspect.signature(task_func).return_annotation).validate_python(example, strict=True)
+    details = _mock_return(describe_event_details)
+    assert details and all(ColumnDescription.model_validate(d).source == "earthranger" for d in details)
+    assert any(d["kind"] == "category" and d["options"] for d in details)
+    type_options = _mock_return(get_type_options)
+    assert set(type_options) == {"patrol_type", "event_type"}
+    assert all(ColumnOption.model_validate(o).declared for options in type_options.values() for o in options)
+
+
+def _io_example(name):
+    from importlib.resources import files
+
+    from ecoscope.platform.mock_loaders import load_parquet
+
+    return load_parquet(files("ecoscope.platform.tasks.io") / f"{name}.example-return.parquet")
+
+
+def _mock_patrol_events():
+    from ecoscope.io.earthranger_utils import unpack_events_from_patrols_df
+
+    patrols = _io_example("get-patrols-from-combined-params")
+    return unpack_events_from_patrols_df(patrols_df=patrols, event_type=[], drop_null_geometry=True)
+
+
+@pytest.mark.parametrize("events", [_mock_patrol_events, lambda: _io_example("get-events-from-combined-params")])
+def test_the_chain_on_the_example_data_declares_details_and_event_types(events):
+    events = events()
+    details = _mock_return(describe_event_details)
+    unpacked = unpack_event_details(events, details)
+    out = {
+        c["name"]: c
+        for c in describe_columns(
+            unpacked, "patrol_events", declared=details, type_options=_mock_return(get_type_options)
+        )
+    }
+    assert all(out[d["name"]]["source"] == "earthranger" for d in details)
+    declared_types = {o["value"] for o in out["event_type"]["options"] if o["declared"]}
+    assert set(events["event_type"]) <= declared_types
+
+
+def test_example_event_details_unpack_to_option_titles():
+    events = _io_example("get-events-from-combined-params")
+    details = _mock_return(describe_event_details)
+    unpacked = unpack_event_details(events, details)
+    (herd,) = [d for d in details if d["key"] == "herd_type"]
+    assert set(unpacked[herd["name"]]) <= {o["value"] for o in herd["options"]}
 
 
 @pytest.fixture
@@ -328,14 +426,18 @@ def test_skipped_events_table_keeps_its_type_through_the_whole_chain(schemas, na
 
 
 def test_wire_only_inputs_are_not_in_the_form_schema():
+    import inspect
+
     from wt_registry.jsonschema import jsonschema_from_task_func
 
     expected = {
         describe_event_details: ({"df", "event_types"}, {"client"}),
         unpack_event_details: ({"df", "columns"}, set()),
-        describe_columns: ({"df", "declared"}, {"table_type", "client"}),
+        describe_columns: ({"df", "declared", "type_options", "client"}, {"table_type"}),
+        get_type_options: (set(), {"client"}),
     }
     for task_func, (hidden, shown) in expected.items():
         properties = jsonschema_from_task_func(task_func)["properties"]
         assert not hidden & set(properties), task_func.__name__
         assert shown <= set(properties), task_func.__name__
+    assert "client" not in inspect.signature(describe_columns).parameters
