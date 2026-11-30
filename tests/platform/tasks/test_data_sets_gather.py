@@ -378,3 +378,170 @@ def test_manifest_without_columns_still_loads():
         }
     )
     assert manifest.tables["legs"].columns == []
+
+
+def derived_of(frame, columns=None, name="By kind", table_id="by_kind", names=None):
+    return {"tables": {table_id: {"frame": frame, "columns": columns or [], "name": name}}, "names": names or {}}
+
+
+def test_gather_writes_a_derived_table_as_generic_with_its_columns_and_name(tmp_path, patrol_legs_df):
+    frame = pd.DataFrame({"kind": ["a", "b"], "n": [1, 2]})
+    kind = {"name": "kind", "kind": "category", "label": "Kind", "key": "kind", "source": "earthranger"}
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+        derived=derived_of(frame, [kind]),
+    )
+    entry = manifest.tables["by_kind"]
+    assert (entry.table_type, entry.rows, entry.name, entry.path) == ("table", 2, "By kind", "data_sets/by_kind.arrow")
+    assert entry.schema_version == TABLE_TYPES["table"].schema_version
+    columns = {c.name: c for c in entry.columns}
+    assert columns["kind"].kind == "category" and columns["kind"].key == "kind"
+    assert columns["n"].kind == "number"
+    written = table_to_frame(read_table(str(tmp_path), entry.path), "table")
+    assert written.to_dict("records") == frame.to_dict("records")
+
+
+def test_derived_columns_come_from_the_derive_task_not_the_preview_file(tmp_path):
+    preview = tmp_path / "data_sets" / "preview"
+    preview.mkdir(parents=True)
+    wrong = {"name": "kind", "kind": "text", "label": "From preview", "source": "builtin"}
+    (preview / "by_kind.json").write_text(json.dumps({"steps": [{"columns": [wrong]}]}))
+    right = {"name": "kind", "kind": "text", "label": "Declared", "source": "builtin"}
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={},
+        derived=derived_of(pd.DataFrame({"kind": ["a"]}), [right]),
+    )
+    assert manifest.tables["by_kind"].columns[0].label == "Declared"
+
+
+def test_built_in_tables_get_names_and_others_have_none(tmp_path, patrol_legs_df, patrol_events_gdf):
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables=typed({"patrol_legs": patrol_legs_df, "patrol_events": patrol_events_gdf}),
+        derived={"tables": {}, "names": {"patrol_legs": "Legs"}},
+    )
+    assert manifest.tables["patrol_legs"].name == "Legs"
+    assert manifest.tables["patrol_events"].name is None
+    written = json.loads((tmp_path / "data_sets" / "manifest.json").read_text())
+    assert written["tables"]["patrol_legs"]["name"] == "Legs"
+    assert "name" not in written["tables"]["patrol_events"]
+
+
+def test_manifest_without_names_still_loads():
+    manifest = DataSetManifest.model_validate(
+        {
+            "data_set": "patrols",
+            "tables": {"legs": {"table_type": "patrol_legs", "path": "legs.arrow", "rows": 0, "schema_version": "1"}},
+        }
+    )
+    assert manifest.tables["legs"].name is None
+
+
+def test_derived_id_equal_to_a_table_id_raises_before_writing(tmp_path, patrol_legs_df):
+    with pytest.raises(DataSetSchemaError, match="legs"):
+        gather_data_sets(
+            data_set="patrols",
+            root_path=str(tmp_path),
+            tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+            derived=derived_of(pd.DataFrame({"n": [1]}), table_id="legs"),
+        )
+    assert not (tmp_path / "data_sets").exists()
+
+
+def test_skipped_derived_is_treated_as_none(tmp_path, patrol_legs_df):
+    from wt_task import SKIP_SENTINEL, task
+
+    manifest = (
+        task(gather_data_sets)
+        .validate()
+        .call(
+            data_set="patrols",
+            tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+            root_path=str(tmp_path),
+            derived=SKIP_SENTINEL,
+        )
+    )
+    assert set(manifest.tables) == {"legs"} and manifest.tables["legs"].name is None
+
+
+def test_derived_is_not_in_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    schema = jsonschema_from_task_func(gather_data_sets)
+    assert "derived" not in schema.get("properties", {})
+    assert "DerivedTable" not in json.dumps(schema)
+
+
+def test_empty_derived_table_keeps_its_columns(tmp_path):
+    columns = [{"name": "kind", "kind": "category", "label": "Kind", "key": "kind", "source": "earthranger"}]
+    frame = pd.DataFrame({"kind": pd.Series([], dtype="object"), "n": pd.Series([], dtype="int64")})
+    manifest = gather_data_sets(
+        data_set="patrols", root_path=str(tmp_path), tables={}, derived=derived_of(frame, columns)
+    )
+    entry = manifest.tables["by_kind"]
+    assert entry.rows == 0 and entry.table_type == "table"
+    assert {c.name for c in entry.columns} == {"kind", "n"}
+    assert next(c for c in entry.columns if c.name == "kind").key == "kind"
+    assert list(table_to_frame(read_table(str(tmp_path), entry.path), "table").columns) == ["kind", "n"]
+
+
+def test_empty_derived_table_without_columns_has_no_schema(tmp_path):
+    manifest = gather_data_sets(
+        data_set="patrols", root_path=str(tmp_path), tables={}, derived=derived_of(pd.DataFrame())
+    )
+    entry = manifest.tables["by_kind"]
+    assert (entry.rows, entry.columns, entry.table_type) == (0, [], "table")
+    assert len(table_to_frame(read_table(str(tmp_path), entry.path), "table").columns) == 0
+
+
+def test_derive_then_gather_in_one_results_folder(tmp_path):
+    from ecoscope.platform.tasks.data_sets import derive_data_set_tables
+
+    events = pd.DataFrame({"event_type": ["a", "b", "a"], "dist": [1.0, 2.0, 3.0]})
+    category = {
+        "name": "event_type",
+        "kind": "category",
+        "label": "Event type",
+        "key": "event_type",
+        "source": "earthranger",
+    }
+    derived = derive_data_set_tables(
+        sources={"events": {"frame": events, "columns": [category]}},
+        root_path=str(tmp_path),
+        tables=[
+            {
+                "table_id": "events_by_species",
+                "name": "Events by species",
+                "source": "events",
+                "steps": [
+                    {
+                        "task": "summarize_df",
+                        "params": {
+                            "groupby_cols": ["event_type"],
+                            "summary_params": [{"display_name": "n", "aggregator": "count", "column": "dist"}],
+                        },
+                    }
+                ],
+            }
+        ],
+        names={"events": "All events"},
+    )
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"events": {"table_type": "patrol_events", "frame": events, "allow_generic": True}},
+        derived=derived,
+    )
+    assert set(manifest.tables) == {"events", "events_by_species"}
+    assert manifest.tables["events"].name == "All events"
+    by_species = manifest.tables["events_by_species"]
+    assert (by_species.table_type, by_species.name) == ("table", "Events by species")
+    columns = {c.name: c for c in by_species.columns}
+    assert columns["event_type"].kind == "category" and columns["event_type"].key == "event_type"
+    assert columns["n"].kind == "number"
+    assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
