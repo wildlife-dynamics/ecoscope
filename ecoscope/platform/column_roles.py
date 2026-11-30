@@ -99,12 +99,12 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
     out = []
     for name in df.columns:
         series = df[name]
-        decl = by_name.get(name)
+        decl = by_name.get(str(name))
         if decl is None:
-            out.append(infer_column(name, series))
+            out.append(infer_column(str(name), series))
             continue
         if series.notna().any() and not _agrees(decl, series):
-            inferred = infer_column(name, series)
+            inferred = infer_column(str(name), series)
             out.append(inferred.model_copy(update={"label": decl.label, "key": decl.key}))
             continue
         decl = decl.model_copy(deep=True)
