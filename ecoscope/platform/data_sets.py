@@ -8,7 +8,7 @@ import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 import pyarrow as pa  # type: ignore[import-untyped]
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_serializer, model_validator
 
 from ecoscope.platform.annotations import CacheableModel
 from ecoscope.platform.codecs import (
@@ -19,6 +19,7 @@ from ecoscope.platform.codecs import (
     object_series,
     tree_columns,
 )
+from ecoscope.platform.column_roles import ColumnDescription
 from ecoscope.platform.serde import _get_path, _persist_bytes
 
 MANIFEST_FILENAME = "data_sets/manifest.json"
@@ -59,6 +60,11 @@ class DataSetTable(BaseModel):
     path: str
     rows: int
     schema_version: str
+    columns: list[ColumnDescription] = []
+
+    @field_serializer("columns")
+    def _drop_unset_fields(self, columns: list[ColumnDescription]) -> list[dict]:
+        return [c.model_dump(exclude_none=True) for c in columns]
 
 
 class DataSetManifest(BaseModel, CacheableModel):

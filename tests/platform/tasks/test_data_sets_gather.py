@@ -1,3 +1,5 @@
+import json
+
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pytest
@@ -10,7 +12,7 @@ from ecoscope.platform.data_sets import (
     table_filename,
     table_to_frame,
 )
-from ecoscope.platform.tasks.data_sets import gather_data_sets
+from ecoscope.platform.tasks.data_sets import apply_processing_steps, gather_data_sets
 
 
 def typed(tables):
@@ -271,3 +273,112 @@ def test_gather_takes_processed_frames_through_task_validation(tmp_path, patrol_
     ]
     legs = table_to_frame(read_table(str(tmp_path), "table", "1", "data_sets/legs.arrow"), "table")
     assert legs.to_dict("records") == [{"patrol_type": "foot", "legs": 1.0}, {"patrol_type": "vehicle", "legs": 1.0}]
+
+
+def test_manifest_lists_each_tables_columns(tmp_path):
+    frame = pd.DataFrame({"Species": ["Lion"], "events": [3]})
+    species = {
+        "name": "Species",
+        "kind": "category",
+        "label": "Species",
+        "key": "species",
+        "source": "earthranger",
+        "options": [{"value": "Lion", "raw": "lion"}],
+    }
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"events": {"table_type": "patrol_events", "frame": frame, "allow_generic": True, "columns": [species]}},
+    )
+    columns = {c.name: c for c in manifest.tables["events"].columns}
+    assert columns["Species"].kind == "category" and columns["Species"].key == "species"
+    assert (columns["events"].kind, columns["events"].source) == ("number", "inferred")
+    assert manifest.tables["events"].table_type == "table"
+
+
+def test_table_without_declared_columns_uses_builtin_roles(tmp_path, patrol_legs_df):
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+    )
+    by = {c.name: c for c in manifest.tables["legs"].columns}
+    assert by["patrol_subject"].role == "subject_id"
+
+
+def test_skipped_table_lists_the_builtin_columns(tmp_path):
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"legs": {"table_type": "patrol_legs", "frame": pd.DataFrame()}},
+    )
+    assert {c.name for c in manifest.tables["legs"].columns} >= {"patrol_id", "leg_member_days"}
+
+
+def test_columns_come_from_the_steps_preview_when_there_is_one(tmp_path):
+    apply_processing_steps(
+        pd.DataFrame({"Species": ["Lion"]}),
+        table_id="events",
+        root_path=str(tmp_path),
+        columns=[
+            {
+                "name": "Species",
+                "kind": "category",
+                "label": "Species",
+                "key": "species",
+                "source": "earthranger",
+                "options": [{"value": "Lion", "raw": "lion"}],
+            }
+        ],
+        steps=[{"task": "map_columns", "params": {"rename_columns": {"Species": "Animal"}}}],
+    )
+    renamed = pd.DataFrame({"Animal": ["Lion"]})
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"events": {"table_type": "patrol_events", "frame": renamed, "allow_generic": True}},
+    )
+    column = manifest.tables["events"].columns[0]
+    assert (column.name, column.kind, column.key) == ("Animal", "category", "species")
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"steps": []}', '{"steps": [{"error": "boom"}]}'])
+def test_an_unusable_preview_falls_back_to_the_entrys_columns(tmp_path, content):
+    (tmp_path / "data_sets" / "preview").mkdir(parents=True)
+    (tmp_path / "data_sets" / "preview" / "events.json").write_text(content)
+    declared = {"name": "Species", "kind": "text", "label": "Kind of animal", "source": "earthranger"}
+    manifest = gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={
+            "events": {
+                "table_type": "patrol_events",
+                "frame": pd.DataFrame({"Species": ["Lion"]}),
+                "allow_generic": True,
+                "columns": [declared],
+            }
+        },
+    )
+    assert manifest.tables["events"].columns[0].label == "Kind of animal"
+
+
+def test_manifest_file_omits_empty_description_fields(tmp_path, patrol_legs_df):
+    gather_data_sets(
+        data_set="patrols",
+        root_path=str(tmp_path),
+        tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+    )
+    written = json.loads((tmp_path / "data_sets" / "manifest.json").read_text())
+    column = next(c for c in written["tables"]["legs"]["columns"] if c["name"] == "patrol_id")
+    assert "key" not in column and "unit" not in column
+    assert DataSetManifest.model_validate(written).tables["legs"].columns[0].name == "patrol_id"
+
+
+def test_manifest_without_columns_still_loads():
+    manifest = DataSetManifest.model_validate(
+        {
+            "data_set": "patrols",
+            "tables": {"legs": {"table_type": "patrol_legs", "path": "legs.arrow", "rows": 0, "schema_version": "1"}},
+        }
+    )
+    assert manifest.tables["legs"].columns == []
