@@ -208,6 +208,39 @@ def test_unreachable_choice_list_keeps_codes_but_titles_resolve():
     assert json.loads(out["patrol_segment_details"].iloc[0]) == {"Station": "HQ", "Team members": ["a_smith"]}
 
 
+def test_choice_list_shared_by_both_forms_is_fetched_once():
+    forms = json.loads(json.dumps(FORMS))
+    forms[TYPE_FORM]["json"]["properties"]["guide"] = {"title": "Guide", "anyOf": [_ref("members")]}
+    out, er = _run(
+        _legs(type_details={"guide": "b_jones"}, segment_details={"team_members": ["a_smith"]}), FakeER(forms)
+    )
+    assert json.loads(out["patrol_type_details"].iloc[0]) == {"Guide": "Ben Jones"}
+    assert json.loads(out["patrol_segment_details"].iloc[0]) == {"Team members": ["Anna Smith"]}
+    assert er.calls.count((MEMBERS, True)) == 1
+
+
+def test_choice_list_given_as_enum_and_enum_names():
+    choices = {**CHOICES, LEADERS: {"enum": ["jdoe"], "enumNames": ["Jane Doe"]}}
+    out, _ = _run(_legs(segment_details={"team_leader": "jdoe"}), FakeER(choices=choices))
+    assert json.loads(out["patrol_segment_details"].iloc[0]) == {"Team Leader": "Jane Doe"}
+
+
+def test_entries_in_any_of_that_are_not_objects_are_skipped():
+    forms = json.loads(json.dumps(FORMS))
+    forms[LEG_FORM]["json"]["properties"]["station"]["anyOf"] = [False, _inline(hq="HQ")]
+    out, _ = _run(_legs(segment_details={"station": "hq"}), FakeER(forms))
+    assert json.loads(out["patrol_segment_details"].iloc[0]) == {"Station": "HQ"}
+
+
+def test_event_forms_share_the_choice_lookup():
+    from ecoscope.platform.tasks.io._earthranger import _fetch_v2_schema
+
+    event_form = {"json": {"properties": {"who": {"title": "Who", "anyOf": [_ref("members"), _inline(x="X")]}}}}
+    er = FakeER(choices={**CHOICES, "activity/eventtypes/sighting/schema": event_form})
+    schema = _fetch_v2_schema(EarthRangerBackends(api=er, warehouse=None), "sighting")
+    assert schema["properties"]["who"]["enumNames"] == {"a_smith": "Anna Smith", "b_jones": "Ben Jones", "x": "X"}
+
+
 def test_no_details_fetches_nothing():
     df = _legs()
     df.loc[0, "patrol_type_details"] = None

@@ -1869,16 +1869,37 @@ def process_patrol_segments_details(
     map_to_titles: bool = True,
     ordered: bool = True,
 ) -> AnyDataFrame:
-    """Resolve each patrol leg's details to field titles and display names, the patrol
-    counterpart of `process_events_details`.
+    """Show each patrol leg's details with field titles and display names instead of stored keys
+    and codes. The patrol counterpart of `process_events_details`.
 
-    `df` is a legs frame from `get_patrol_segments_from_patrols_df`. `patrol_type_details`
-    resolves against the leg's patrol type form (read from `patrol_type__value` when
-    `add_patrol_type_display_names` has run) and `patrol_segment_details` against the site's
-    shared leg form. Both columns keep their type: JSON strings stay JSON strings. Values with
-    no title in the form (unknown codes, numbers, free text) keep the stored value, and details
-    whose form can't be fetched are left as stored. A frame without those columns (patrol forms
-    not enabled on the site) is returned unchanged.
+    EarthRanger stores a leg's patrol details as keys and codes, for example
+    ``{"station": "hq", "team_members": ["a_smith"]}``. This looks each field up in the form it
+    was filled in on and returns ``{"Station": "HQ", "Team members": ["Anna Smith"]}``.
+
+    Every field in two columns is resolved:
+
+    - ``patrol_type_details``: the answers to the leg's patrol type form.
+    - ``patrol_segment_details``: the answers to the site's shared leg form.
+
+    Keys become field titles, and choice codes become display names, including multi-selects
+    and sub-forms. Numbers, yes/no answers, free text and codes the form doesn't list keep their
+    stored value. Each form and each choice list is fetched once per call.
+
+    Nothing here fails the task: details whose form can't be fetched stay as stored, and a frame
+    without these columns (patrol forms not enabled on the site) is returned unchanged.
+
+    Args:
+        df: Patrol legs, as returned by `get_patrol_segments_from_patrols_df`. When
+            `add_patrol_type_display_names` has already run, the patrol type is read from
+            ``patrol_type__value``.
+        client: The EarthRanger data source the legs came from.
+        map_to_titles: Replace field keys with their titles. When False, keys are kept and only
+            choice codes are resolved.
+        ordered: Order fields as on the form. When False, keep the stored order.
+
+    Returns:
+        A copy of ``df`` with both columns resolved. Each keeps its type: JSON strings stay
+        JSON strings and dicts stay dicts.
     """
     columns = [c for c in _PATROL_DETAILS_FORMS if c in df.columns]
     if df.empty or not columns:
