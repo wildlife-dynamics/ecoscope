@@ -1,4 +1,4 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import pandas as pd
 from pydantic import Field
@@ -7,7 +7,7 @@ from wt_task.skip import SkippedDependencyFallback
 
 from ecoscope.io.earthranger_utils import unwrap_legacy_choices
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption, describe_frame
+from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption, Kind, describe_frame
 from ecoscope.platform.connections import EarthRangerSource, as_backends
 from ecoscope.platform.data_sets import get_table_type
 from ecoscope.platform.tasks.data_sets._steps import _skipped_to_empty
@@ -16,7 +16,7 @@ from ecoscope.platform.tasks.io._earthranger import _event_type_schema
 _OPTION_KINDS = ("text", "category", "multi_category")
 
 
-def _field_kind(field: dict) -> str:
+def _field_kind(field: dict) -> Kind:
     field_type = field.get("type")
     if field.get("enumNames"):
         return "category"
@@ -78,7 +78,7 @@ def describe_event_details(
                 taken.add(name)
                 described[key] = ColumnDescription(
                     name=name,
-                    kind=kind,  # type: ignore[arg-type]
+                    kind=kind,
                     label=name,
                     key=key,
                     source="earthranger",
@@ -120,7 +120,7 @@ def unpack_event_details(
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
     """Replace `event_details` with one column per described field key."""
     if len(df.columns) == 0:
-        return df
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
     if "event_details" in df.columns:
         rows = [unwrap_legacy_choices(dict(d)) if isinstance(d, dict) else {} for d in df["event_details"]]
     else:
@@ -149,8 +149,11 @@ def unpack_event_details(
         out_columns[name] = pd.Series([r.get(key) for r in rows], index=df.index, dtype=object)
     out = df.drop(columns="event_details", errors="ignore")
     if not out_columns:
-        return out
-    return pd.concat([out, pd.DataFrame(out_columns, index=df.index)], axis=1)
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, out)
+    return cast(
+        AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty,
+        pd.concat([out, pd.DataFrame(out_columns, index=df.index)], axis=1),
+    )
 
 
 def _type_options(api: Any, method: str, kwargs: dict, raw_column: str, display_column: str) -> list[ColumnOption]:
