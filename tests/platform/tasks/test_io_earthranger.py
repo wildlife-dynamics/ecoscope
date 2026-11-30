@@ -41,6 +41,7 @@ from ecoscope.platform.tasks.io import (
     get_spatial_features_group,
     get_subjectgroup_observations,
     process_events_details,
+    process_patrol_segments_details,
     set_event_details_params,
     set_patrols_and_patrol_events_params,
     unpack_events_from_patrols_df,
@@ -2457,3 +2458,19 @@ def test_live_patrol_legs_on_mep_dev(client):
     named = add_patrol_roster_names(add_patrol_team_names(legs, client.api), client.api)
     assert sorted(named["patrol_member_names"].iloc[0]) == ["Ecoscope Leg Tester A", "Ecoscope Leg Tester B"]
     assert named["patrol_team_name"].iloc[0] != named["patrol_team"].iloc[0]
+
+
+def test_live_process_patrol_segments_details_on_mep_dev(client):
+    """Smoke test against the real API: the task runs on live legs. The test site's patrol forms
+    define no fields, so the stored details come back unchanged."""
+    tr = TimeRange(
+        since=datetime(2026, 1, 5, tzinfo=timezone.utc),
+        until=datetime(2026, 1, 7, tzinfo=timezone.utc),
+        timezone=UTC_TIMEZONEINFO,
+    )
+    patrols = get_patrols(client=client, time_range=tr, patrol_types=["ecoscope_leg_test"], status=["done"])
+    legs = get_patrol_segments_from_patrols_df(patrols_df=patrols, time_range=tr)
+    out = process_patrol_segments_details(df=legs, client=client)
+    assert len(out) == len(legs) == 3
+    assert out["patrol_segment_details"].tolist() == legs["patrol_segment_details"].tolist()
+    assert out["patrol_type_details"].tolist() == legs["patrol_type_details"].tolist()
