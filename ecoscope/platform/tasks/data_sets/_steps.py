@@ -12,9 +12,11 @@ from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
+from ecoscope.platform.column_roles import ColumnDescription, describe_frame
 from ecoscope.platform.data_sets import table_filename
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.analysis._summary import summarize_df
+from ecoscope.platform.tasks.data_sets._roles import advance_columns
 from ecoscope.platform.tasks.transformation._conversion import convert_values_to_timezone
 from ecoscope.platform.tasks.transformation._filter import column_kind, filter_df
 from ecoscope.platform.tasks.transformation._indexing import add_temporal_index
@@ -183,13 +185,16 @@ def _json_cell(value: Any) -> Any:
     return str(value)
 
 
-def _snapshot(df: pd.DataFrame) -> dict[str, Any]:
+def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str, Any]:
+    by_name = {d.name: d for d in described}
     columns = []
     kinds = {}
     for position, name in enumerate(df.columns):
         series = df.iloc[:, position]
         kind = kinds[position] = column_kind(series)
         column: dict[str, Any] = {"name": str(name), "type": kind}
+        if str(name) in by_name:
+            column.update({**by_name[str(name)].model_dump(exclude_none=True), "name": str(name), "type": kind})
         if kind in ("text", "boolean"):
             distinct = series.dropna().unique()
             if len(distinct) <= PREVIEW_MAX_VALUES:
@@ -236,6 +241,10 @@ def apply_processing_steps(
             title="Processing Steps",
             description="Task calls applied to the table in order, each `{task, params}`.",
         ),
+    ] = [],  # noqa: B006
+    columns: Annotated[
+        list[dict[str, Any]],
+        Field(description="The table's declared column descriptions", exclude=True),
     ] = [],  # noqa: B006
 ) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
     """Run a data set table through a list of task calls, and write a preview of each result.
@@ -290,6 +299,9 @@ def apply_processing_steps(
         root_path: The results folder.
         steps: The steps, applied in order, each a `ProcessingStep` or the JSON object
             of one.
+        columns: The table's declared column descriptions, each a `ColumnDescription`
+            as a dict. The preview gives each column's kind, role and label, declared
+            or inferred, and carries them through each step.
 
     Returns:
         The table after the last step, of whatever shape the steps gave it: still a
@@ -301,18 +313,20 @@ def apply_processing_steps(
     preview_path, _ = _get_path(root_path, filename)
 
     frame: pd.DataFrame = df
-    entries = [_snapshot(frame)]
+    described = describe_frame(frame, [ColumnDescription.model_validate(c) for c in columns])
+    entries = [_snapshot(frame, described)]
     failure = None
     for number, raw in enumerate(steps, start=1):
         try:
             task, kwargs = _parse(raw)
             if len(frame):
                 frame = _flat(_run(frame, task, kwargs))
+                described = advance_columns(described, task, kwargs, frame)
         except Exception as e:
             failure = ValueError(f"step {number}: {e}")
             entries.append({"rows": None, "columns": [], "sample": [], "error": str(failure)})
             break
-        entries.append({**_snapshot(frame), "error": None})
+        entries.append({**_snapshot(frame, described), "error": None})
 
     if isinstance(preview_path, Path):
         preview_path.parent.mkdir(parents=True, exist_ok=True)

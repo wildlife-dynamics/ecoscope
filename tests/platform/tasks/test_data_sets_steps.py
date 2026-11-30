@@ -46,7 +46,7 @@ def test_no_steps_returns_frame_and_writes_source_preview(tmp_path, events):
     assert len(written["steps"]) == 1
     source = written["steps"][0]
     assert source["rows"] == 5
-    assert source["columns"] == [
+    assert [{k: c[k] for k in ("name", "type", "values") if k in c} for c in source["columns"]] == [
         {"name": "event_type", "type": "text", "values": ["carcass", "sighting", "snare"]},
         {"name": "time", "type": "date"},
         {"name": "dist_meters", "type": "number"},
@@ -111,7 +111,8 @@ def test_index_levels_a_step_adds_are_previewed_and_returned_as_columns(tmp_path
     assert isinstance(result, gpd.GeoDataFrame)
     assert list(result.columns) == ["TemporalGrouper_%Y", *events.columns]
     assert result.index.names == [None]
-    assert preview(tmp_path)["steps"][1]["columns"][0] == {
+    first = preview(tmp_path)["steps"][1]["columns"][0]
+    assert {k: first[k] for k in ("name", "type", "values")} == {
         "name": "TemporalGrouper_%Y",
         "type": "text",
         "values": ["2025"],
@@ -484,3 +485,52 @@ def test_filter_step_operands_are_text_boxes_in_the_schema():
     properties = processing_step_schemas()["filter_df"]["properties"]
     assert properties["value"]["type"] == "string"
     assert properties["values"]["items"] == {"type": "string"}
+
+
+SPECIES = {
+    "name": "Species",
+    "kind": "category",
+    "label": "Species",
+    "key": "species",
+    "source": "earthranger",
+    "options": [{"value": "Lion", "raw": "lion"}, {"value": "Leopard", "raw": "leopard"}],
+}
+
+
+def test_preview_columns_carry_roles_after_each_step(tmp_path):
+    df = pd.DataFrame({"Species": ["Lion", "Lion"], "n": [1, 2]})
+    apply_processing_steps(
+        df=df,
+        table_id="events",
+        root_path=str(tmp_path),
+        columns=[SPECIES],
+        steps=[step("map_columns", rename_columns={"Species": "Animal"})],
+    )
+    source, renamed = preview(tmp_path)["steps"]
+    first = source["columns"][0]
+    assert (first["name"], first["type"], first["kind"], first["key"]) == ("Species", "text", "category", "species")
+    assert [o["value"] for o in first["options"]] == ["Lion", "Leopard"]
+    assert source["columns"][1]["kind"] == "number" and source["columns"][1]["source"] == "inferred"
+    assert (renamed["columns"][0]["name"], renamed["columns"][0]["kind"]) == ("Animal", "category")
+
+
+def test_preview_without_declared_columns_still_describes_every_column(tmp_path):
+    apply_processing_steps(df=pd.DataFrame({"n": [1]}), table_id="t", root_path=str(tmp_path))
+    column = preview(tmp_path, "t")["steps"][0]["columns"][0]
+    assert (column["kind"], column["source"], column["label"]) == ("number", "inferred", "N")
+
+
+def test_failed_step_keeps_the_roles_of_the_steps_before_it(tmp_path):
+    df = pd.DataFrame({"Species": ["Lion"]})
+    with pytest.raises(ValueError, match="step 1"):
+        apply_processing_steps(
+            df=df, table_id="t", root_path=str(tmp_path), columns=[SPECIES], steps=[step("no_such_task")]
+        )
+    source, failed = preview(tmp_path, "t")["steps"]
+    assert source["columns"][0]["kind"] == "category" and failed["columns"] == []
+
+
+def test_columns_is_not_in_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    assert "columns" not in jsonschema_from_task_func(apply_processing_steps)["properties"]
