@@ -120,3 +120,36 @@ def test_fields_in_the_data_but_not_in_any_schema_stay_as_columns(schemas):
     df = _events([["1", "mystery", "t", {"a": 1}]])
     out = unpack_event_details(df, describe_event_details(df, client=None))
     assert out["a"].tolist() == [1]
+
+
+def _one_field(field):
+    return {"properties": {"k": field}, "ordered_keys": ["k"]}
+
+
+_PLAIN = {"title": "K", "type": "string"}
+_CATEGORY = {"title": "K", "type": "string", "enumNames": {"x": "X", "y": "Y"}}
+_MULTI = {"title": "K", "type": "array", "items": {"enumNames": {"y": "Why", "z": "Z"}}}
+
+
+@pytest.mark.parametrize("plain_type, category_type", [("a", "b"), ("b", "a")])
+def test_text_and_category_types_give_text_with_the_category_options(schemas, plain_type, category_type):
+    schemas({plain_type: _one_field(_PLAIN), category_type: _one_field(_CATEGORY)})
+    df = _events([["1", "a", "t", {}], ["2", "b", "t", {}]])
+    (out,) = describe_event_details(df, client=None)
+    assert out["kind"] == "text"
+    assert [(o["value"], o["raw"]) for o in out["options"]] == [("X", "x"), ("Y", "y")]
+
+
+def test_category_and_multi_category_types_give_text_with_the_options_united(schemas):
+    schemas({"a": _one_field(_CATEGORY), "b": _one_field(_MULTI)})
+    df = _events([["1", "a", "t", {}], ["2", "b", "t", {}]])
+    (out,) = describe_event_details(df, client=None)
+    assert out["kind"] == "text"
+    assert [(o["value"], o["raw"]) for o in out["options"]] == [("X", "x"), ("Y", "y"), ("Z", "z")]
+
+
+def test_unpack_leaves_cells_raw_for_a_text_description_that_carries_options(schemas):
+    schemas({"a": _one_field(_PLAIN), "b": _one_field(_CATEGORY)})
+    df = _events([["1", "a", "t", {"k": "x"}], ["2", "b", "t", {"k": "y"}]])
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert out["K"].tolist() == ["x", "y"]
