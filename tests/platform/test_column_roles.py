@@ -1,0 +1,94 @@
+import geopandas as gpd
+import pandas as pd
+from shapely.geometry import LineString, Point
+
+from ecoscope.platform.column_roles import ColumnDescription, ColumnOption, describe_frame, infer_column
+
+
+def test_infer_kinds_from_dtype():
+    df = gpd.GeoDataFrame(
+        {
+            "n": [1.5, 2.0],
+            "t": pd.to_datetime(["2026-01-01", "2026-01-02"], utc=True),
+            "s": ["a", "a"],
+            "b": [True, False],
+            "l": [["x"], ["y"]],
+            "geometry": [Point(0, 0), Point(1, 1)],
+        },
+        crs="EPSG:4326",
+    )
+    kinds = {c: infer_column(c, df[c]).kind for c in df.columns}
+    assert kinds == {"n": "number", "t": "time", "s": "text", "b": "category", "l": "other", "geometry": "geometry"}
+    assert infer_column("geometry", df["geometry"]).geometry_type == "point"
+    assert infer_column("s", df["s"]).source == "inferred"
+    assert infer_column("dist_meters", df["n"]).label == "Dist meters"
+
+
+def test_infer_line_geometry():
+    s = gpd.GeoSeries([LineString([(0, 0), (1, 1)])], crs="EPSG:4326")
+    assert infer_column("geometry", s).geometry_type == "line"
+
+
+def test_describe_frame_keeps_declared_and_infers_the_rest_in_frame_order():
+    df = pd.DataFrame({"extra": [1], "Species": ["Lion"]})
+    declared = [
+        ColumnDescription(
+            name="Species",
+            kind="category",
+            label="Species",
+            key="species",
+            source="earthranger",
+            options=[ColumnOption(value="Lion", raw="lion"), ColumnOption(value="Leopard", raw="leopard")],
+        ),
+        ColumnDescription(name="gone", kind="text", label="Gone", source="builtin"),
+    ]
+    out = describe_frame(df, declared)
+    assert [c.name for c in out] == ["extra", "Species"]
+    assert out[0].kind == "number" and out[0].source == "inferred"
+    assert out[1].source == "earthranger"
+    assert [o.value for o in out[1].options] == ["Lion", "Leopard"]
+
+
+def test_undeclared_choice_value_is_added_not_declared():
+    df = pd.DataFrame({"Species": ["Lion", "Cheetah", None]})
+    declared = [
+        ColumnDescription(
+            name="Species",
+            kind="category",
+            label="Species",
+            key="species",
+            source="earthranger",
+            options=[ColumnOption(value="Lion", raw="lion")],
+        )
+    ]
+    options = describe_frame(df, declared)[0].options
+    assert [(o.value, o.declared) for o in options] == [("Lion", True), ("Cheetah", False)]
+
+
+def test_declared_number_that_holds_text_is_described_by_inference_keeping_label_and_key():
+    df = pd.DataFrame({"Number of Animals": ["3", "unknown"]})
+    declared = [
+        ColumnDescription(
+            name="Number of Animals",
+            kind="number",
+            label="Number of Animals",
+            key="number_of_animals",
+            source="earthranger",
+        )
+    ]
+    out = describe_frame(df, declared)[0]
+    assert (out.kind, out.source, out.label, out.key) == ("text", "inferred", "Number of Animals", "number_of_animals")
+
+
+def test_empty_frame_keeps_declared_descriptions():
+    df = pd.DataFrame({"Species": pd.Series([], dtype=object)})
+    declared = [
+        ColumnDescription(
+            name="Species",
+            kind="category",
+            label="Species",
+            source="earthranger",
+            options=[ColumnOption(value="Lion", raw="lion")],
+        )
+    ]
+    assert describe_frame(df, declared)[0].kind == "category"

@@ -1,0 +1,119 @@
+from typing import Literal
+
+import geopandas as gpd
+import pandas as pd
+from pydantic import BaseModel
+
+Kind = Literal["category", "multi_category", "text", "number", "time", "geometry", "id", "other"]
+Role = Literal[
+    "event_id", "event_type", "patrol_id", "patrol_type", "subject_id", "distance", "duration", "time_bucket"
+]
+Unit = Literal["m", "km", "s", "d"]
+Source = Literal["earthranger", "builtin", "step", "inferred"]
+GeometryType = Literal["point", "line", "polygon"]
+
+_GEOMETRY_TYPES: dict[str, GeometryType] = {
+    "Point": "point",
+    "MultiPoint": "point",
+    "LineString": "line",
+    "MultiLineString": "line",
+    "Polygon": "polygon",
+    "MultiPolygon": "polygon",
+}
+
+
+class ColumnOption(BaseModel):
+    value: str
+    raw: str | None = None
+    declared: bool = True
+
+
+class ColumnDescription(BaseModel):
+    name: str
+    kind: Kind
+    role: Role | None = None
+    label: str
+    key: str | None = None
+    options: list[ColumnOption] | None = None
+    geometry_type: GeometryType | None = None
+    unit: Unit | None = None
+    source: Source
+
+
+def default_label(name: str) -> str:
+    spaced = name.replace("_", " ")
+    return spaced[:1].upper() + spaced[1:]
+
+
+def _is_geometry(series: pd.Series) -> bool:
+    return isinstance(series.dtype, gpd.array.GeometryDtype)
+
+
+def _is_time(series: pd.Series) -> bool:
+    return isinstance(series.dtype, pd.DatetimeTZDtype)
+
+
+def infer_column(name: str, series: pd.Series) -> ColumnDescription:
+    kind: Kind = "text"
+    geometry_type: GeometryType | None = None
+    options: list[ColumnOption] | None = None
+    if _is_geometry(series):
+        kind = "geometry"
+        first = series.dropna().head(1)
+        if len(first):
+            geometry_type = _GEOMETRY_TYPES.get(first.iloc[0].geom_type)
+    elif _is_time(series):
+        kind = "time"
+    elif pd.api.types.is_bool_dtype(series):
+        kind = "category"
+        options = [ColumnOption(value="true"), ColumnOption(value="false")]
+    elif pd.api.types.is_numeric_dtype(series):
+        kind = "number"
+    elif series.dtype == object:
+        first = series.dropna().head(1)
+        if len(first) and isinstance(first.iloc[0], (list, dict)):
+            kind = "other"
+    return ColumnDescription(
+        name=name,
+        kind=kind,
+        label=default_label(name),
+        options=options,
+        geometry_type=geometry_type,
+        source="inferred",
+    )
+
+
+def _agrees(declared: ColumnDescription, series: pd.Series) -> bool:
+    if declared.kind == "number":
+        return pd.api.types.is_numeric_dtype(series)
+    if declared.kind == "time":
+        return _is_time(series)
+    if declared.kind == "geometry":
+        return _is_geometry(series)
+    return True
+
+
+def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[ColumnDescription]:
+    by_name = {d.name: d for d in declared}
+    out = []
+    for name in df.columns:
+        series = df[name]
+        decl = by_name.get(name)
+        if decl is None:
+            out.append(infer_column(name, series))
+            continue
+        if len(df) and not _agrees(decl, series):
+            inferred = infer_column(name, series)
+            out.append(inferred.model_copy(update={"label": decl.label, "key": decl.key}))
+            continue
+        decl = decl.model_copy(deep=True)
+        if decl.kind == "category":
+            options = decl.options or []
+            known = {o.value for o in options}
+            for v in series.dropna().unique():
+                if str(v) not in known:
+                    known.add(str(v))
+                    options.append(ColumnOption(value=str(v), declared=False))
+            decl.options = options
+        out.append(decl)
+    return out
