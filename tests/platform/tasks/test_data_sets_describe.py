@@ -261,3 +261,67 @@ def test_api_without_type_list_methods_leaves_options_to_the_data():
     df = pd.DataFrame({"patrol_type": ["Foot Patrol"], "event_type": ["sighting"]})
     out = describe_columns(df, table_type="patrol_events", client=client)
     assert out[1]["options"] == [{"value": "sighting", "declared": False}]
+
+
+@pytest.fixture
+def named_client(monkeypatch, fake_client):
+    class Connection:
+        def get_client(self):
+            return fake_client
+
+    monkeypatch.setattr(
+        "ecoscope.platform.connections.EarthRangerSourceConnection.from_named_connection",
+        classmethod(lambda cls, name: Connection()),
+    )
+
+
+def test_describe_event_details_takes_a_skipped_table(schemas, named_client):
+    from wt_task import SKIP_SENTINEL, task
+
+    schemas({"sighting": SIGHTING})
+    out = task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er", event_types=["sighting"])
+    assert {c["key"] for c in out} == {"species", "number_of_animals", "behaviours", "time"}
+
+
+def test_unpack_event_details_returns_a_skipped_table_unchanged(schemas):
+    from wt_task import SKIP_SENTINEL, task
+
+    schemas({"sighting": SIGHTING})
+    columns = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    out = task(unpack_event_details).validate().call(df=SKIP_SENTINEL, columns=columns)
+    assert isinstance(out, pd.DataFrame) and len(out.columns) == 0 and out.empty
+
+
+def test_describe_columns_of_a_skipped_table_is_empty():
+    from wt_task import SKIP_SENTINEL, task
+
+    out = task(describe_columns).validate().call(df=SKIP_SENTINEL, table_type="patrol_events")
+    assert out == []
+
+
+def test_skipped_events_table_keeps_its_type_through_the_whole_chain(schemas, named_client, tmp_path):
+    from wt_task import SKIP_SENTINEL, task
+
+    from ecoscope.platform.tasks.data_sets import apply_processing_steps, gather_data_sets
+
+    schemas({"sighting": SIGHTING})
+    details = task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er", event_types=["sighting"])
+    unpacked = task(unpack_event_details).validate().call(df=SKIP_SENTINEL, columns=details)
+    columns = task(describe_columns).validate().call(df=unpacked, table_type="patrol_events", declared=details)
+    processed = (
+        task(apply_processing_steps)
+        .validate()
+        .call(df=unpacked, table_id="events", root_path=str(tmp_path), columns=columns)
+    )
+    manifest = (
+        task(gather_data_sets)
+        .validate()
+        .call(
+            data_set="patrols",
+            tables={"events": {"table_type": "patrol_events", "frame": processed, "allow_generic": True}},
+            root_path=str(tmp_path),
+        )
+    )
+    table = manifest.tables["events"]
+    assert table.table_type == "patrol_events"
+    assert [c.name for c in table.columns] == [d.name for d in BUILTIN_COLUMNS["patrol_events"]]
