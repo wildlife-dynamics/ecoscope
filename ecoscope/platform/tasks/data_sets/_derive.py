@@ -66,8 +66,9 @@ def _validate(tables: list[Any], sources: dict[str, Any]) -> None:
     for position, item in enumerate(tables, start=1):
         name = item.get("name") if isinstance(item, dict) else None
         label = repr(name) if isinstance(name, str) and name else f"table {position}"
-        if not isinstance(item, dict) or set(item) != _TABLE_KEYS:
-            raise ValueError(f"{label}: a derived table is an object with {', '.join(sorted(_TABLE_KEYS))}")
+        if not isinstance(item, dict) or not _TABLE_KEYS <= set(item):
+            missing = f"; missing {', '.join(sorted(_TABLE_KEYS - set(item)))}" if isinstance(item, dict) else ""
+            raise ValueError(f"{label}: a derived table is an object with {', '.join(sorted(_TABLE_KEYS))}{missing}")
         table_id, source, steps = item["table_id"], item["source"], item["steps"]
         if not all(isinstance(v, str) for v in (table_id, name, source)) or not isinstance(steps, list):
             raise ValueError(f"{label}: table_id, name and source are strings and steps is a list")
@@ -91,6 +92,8 @@ def _validate(tables: list[Any], sources: dict[str, Any]) -> None:
 def derive_data_set_tables(
     sources: Annotated[
         dict[str, DerivedSource],
+        # Wire-only: a bare schema keeps `DerivedSource` out of the form's `$defs`.
+        WithJsonSchema({"type": "object"}),
         Field(
             description="Built-in table id to its rows before its own steps and its column descriptions",
             exclude=True,
@@ -145,4 +148,4 @@ def derive_data_set_tables(
             "columns": [d.model_dump(exclude_none=True) for d in described],
             "name": item["name"],
         }
-    return {"tables": built, "names": names}
+    return {"tables": built, "names": dict(names)}
