@@ -102,7 +102,7 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
         if decl is None:
             out.append(infer_column(name, series))
             continue
-        if len(df) and not _agrees(decl, series):
+        if series.notna().any() and not _agrees(decl, series):
             inferred = infer_column(name, series)
             out.append(inferred.model_copy(update={"label": decl.label, "key": decl.key}))
             continue
@@ -110,7 +110,9 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
         if decl.kind == "category":
             options = decl.options or []
             known = {o.value for o in options}
-            for v in series.dropna().unique():
+            for v in series.dropna():
+                if isinstance(v, (list, dict)):
+                    break
                 if str(v) not in known:
                     known.add(str(v))
                     options.append(ColumnOption(value=str(v), declared=False))
