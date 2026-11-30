@@ -121,6 +121,17 @@ def test_names_are_returned_unchanged(tmp_path, events):
     assert derive(tmp_path, events, names=names)["names"] == names
 
 
+def test_names_are_a_copy(tmp_path, events):
+    names = {"events": "Field events"}
+    result = derive(tmp_path, events, names=names)
+    assert result["names"] == names and result["names"] is not names
+    result["names"]["x"] = "y"
+    assert names == {"events": "Field events"}
+    first = derive_data_set_tables(sources={"events": {"frame": events}}, root_path=str(tmp_path))
+    first["names"]["x"] = "y"
+    assert derive_data_set_tables(sources={"events": {"frame": events}}, root_path=str(tmp_path))["names"] == {}
+
+
 def test_nothing_derived_by_default(tmp_path, events):
     assert derive(tmp_path, events) == {"tables": {}, "names": {}}
 
@@ -152,6 +163,18 @@ def test_empty_name_and_malformed_items_raise(tmp_path, events):
         derive(tmp_path, events, "nope")
 
 
+def test_extra_keys_of_a_table_item_are_ignored(tmp_path, events):
+    item = {**table("t", "events"), "colour": "red"}
+    assert derive(tmp_path, events, item)["tables"]["t"]["name"] == "T t"
+
+
+def test_missing_keys_are_named_with_the_table(tmp_path, events):
+    with pytest.raises(ValueError, match=r"'Mine': .*missing.*source.*steps"):
+        derive(tmp_path, events, {"table_id": "t", "name": "Mine"})
+    with pytest.raises(ValueError, match=r"table 1: .*missing.*name"):
+        derive(tmp_path, events, {"table_id": "t", "source": "events", "steps": []})
+
+
 def test_validation_fails_before_any_table_is_built(tmp_path, events):
     with pytest.raises(ValueError, match="unknown source"):
         derive(tmp_path, events, table("ok", "events"), table("bad", "nope"))
@@ -181,6 +204,7 @@ def test_form_schema_has_tables_and_names_but_not_sources_or_root_path():
 
     schema = jsonschema_from_task_func(derive_data_set_tables)
     assert set(schema["properties"]) == {"tables", "names"}
+    assert "DerivedSource" not in json.dumps(schema)
     tables = schema["properties"]["tables"]
     assert tables["type"] == "array" and tables["items"]["type"] == "object"
     assert {k: v["type"] for k, v in tables["items"]["properties"].items() if k != "steps"} == {
