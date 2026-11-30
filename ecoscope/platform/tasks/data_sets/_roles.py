@@ -1,0 +1,129 @@
+from typing import Any, Callable
+
+import pandas as pd
+
+from ecoscope.platform.column_roles import ColumnDescription, ColumnOption, default_label, describe_frame
+
+_KEEPS_ROLE = {"sum", "mean", "min", "max"}
+_ROLES_WITH_UNIT = {"distance", "duration"}
+
+
+def _get(params: Any, name: str, default: Any = None) -> Any:
+    value = params.get(name) if isinstance(params, dict) else getattr(params, name, None)
+    return default if value is None else value
+
+
+def _unchanged(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    return columns
+
+
+def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    renames = _get(params, "rename_columns", {})
+    if isinstance(renames, list):
+        renames = {_get(item, "original_name"): _get(item, "new_name") for item in renames}
+    out = []
+    for column in columns:
+        new_name = renames.get(column.name, column.name)
+        if new_name == column.name:
+            out.append(column)
+            continue
+        update: dict[str, Any] = {"name": new_name}
+        if column.label in (column.name, default_label(column.name)):
+            update["label"] = new_name
+        out.append(column.model_copy(update=update))
+    return out
+
+
+def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    name = params["column_name"]
+    value_map = _get(params, "value_map", {})
+    missing = _get(params, "missing_values", "remove")
+    replacement = _get(params, "replacement")
+    out = []
+    for column in columns:
+        if column.name != name or column.kind != "category" or column.options is None:
+            out.append(column)
+            continue
+        options: list[ColumnOption] = []
+        seen = set()
+        for option in column.options:
+            if option.value in value_map:
+                value = str(value_map[option.value])
+            elif missing == "preserve":
+                value = option.value
+            elif missing == "replace" and replacement is not None:
+                value = str(replacement)
+            else:
+                continue
+            if value in seen:
+                continue
+            seen.add(value)
+            raw = option.raw if value == option.value else None
+            options.append(option.model_copy(update={"value": value, "raw": raw}))
+        out.append(column.model_copy(update={"options": options}))
+    return out
+
+
+def _add_temporal_index(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    known = {c.name for c in columns}
+    added = []
+    for name in frame.columns:
+        if name in known:
+            continue
+        values = sorted(str(v) for v in frame[name].dropna().unique())
+        added.append(
+            ColumnDescription(
+                name=name,
+                kind="category",
+                role="time_bucket",
+                label=default_label(name),
+                options=[ColumnOption(value=v, declared=True) for v in values],
+                source="step",
+            )
+        )
+    return [*added, *columns]
+
+
+def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    by_name = {c.name: c for c in columns}
+    out = [by_name[name] for name in _get(params, "groupby_cols", []) if name in by_name]
+    for param in params["summary_params"]:
+        display_name = _get(param, "display_name")
+        aggregator = _get(param, "aggregator")
+        source = by_name.get(_get(param, "column"))
+        aggregate = ColumnDescription(
+            name=display_name,
+            kind="text" if aggregator == "unique" else "number",
+            label=display_name,
+            source="step",
+        )
+        converted = _get(param, "original_unit") and _get(param, "new_unit")
+        if aggregator in _KEEPS_ROLE and source and source.role in _ROLES_WITH_UNIT and not converted:
+            aggregate = aggregate.model_copy(update={"role": source.role, "unit": source.unit})
+        out.append(aggregate)
+    return out
+
+
+_RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFrame], list[ColumnDescription]]] = {
+    "filter_df": _unchanged,
+    "sort_values": _unchanged,
+    "fill_na": _unchanged,
+    "convert_values_to_timezone": _unchanged,
+    "map_columns": _map_columns,
+    "map_values": _map_values,
+    "add_temporal_index": _add_temporal_index,
+    "summarize_df": _summarize_df,
+}
+
+
+def advance_columns(
+    columns: list[ColumnDescription], task: str, params: dict[str, Any], frame: pd.DataFrame
+) -> list[ColumnDescription]:
+    result = columns
+    rule = _RULES.get(task)
+    if rule is not None:
+        try:
+            result = rule(columns, params, frame)
+        except Exception:
+            result = columns
+    return describe_frame(frame, result)
