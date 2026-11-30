@@ -1,4 +1,4 @@
-from ._describe import describe_columns, describe_event_details, unpack_event_details
+from ._describe import describe_columns, describe_event_details, get_type_options, unpack_event_details
 from ._gather import gather_data_sets
 from ._read import read_data_set_manifest, read_data_set_table
 from ._select import select_spatial_features_group
@@ -9,6 +9,7 @@ __all__ = [
     "describe_columns",
     "describe_event_details",
     "gather_data_sets",
+    "get_type_options",
     "processing_step_schemas",
     "read_data_set_manifest",
     "read_data_set_table",

@@ -111,7 +111,7 @@ def _title(value: Any, titles: dict[str, str]) -> Any:
     return titles.get(value, value) if isinstance(value, str) else value
 
 
-@register(tags=["io"])
+@register()
 def unpack_event_details(
     df: Annotated[
         AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
@@ -169,27 +169,35 @@ def _type_options(api: Any, method: str, kwargs: dict, raw_column: str, display_
 
 
 @register(tags=["io"])
+def get_type_options(client: EarthRangerSource) -> dict[str, list[dict[str, Any]]]:
+    """Read the patrol types and event types of EarthRanger as column options."""
+    api = as_backends(client).api
+    return {
+        "patrol_type": [
+            o.model_dump()
+            for o in _type_options(api, "get_patrol_types", {"include_inactive": True}, "value", "display")
+        ],
+        "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", {}, "value", "value")],
+    }
+
+
+@register()
 def describe_columns(
     df: Annotated[
         AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
     ],
     table_type: str,
-    client: EarthRangerSource | None = None,
     declared: Annotated[list[dict[str, Any]], Field(exclude=True)] = [],  # noqa: B006
+    type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)] = {},  # noqa: B006
 ) -> list[dict[str, Any]]:
     """Describe every column of `df` from built-in roles, declared descriptions, then inference."""
     get_table_type(table_type)
     by_name = {d.name: d for d in BUILTIN_COLUMNS.get(table_type, [])}
-    if client is not None:
-        api = as_backends(client).api
-        for name, role, method, kwargs, raw_column, display_column in (
-            ("patrol_type", "patrol_type", "get_patrol_types", {"include_inactive": True}, "value", "display"),
-            ("event_type", "event_type", "get_event_types", {}, "value", "value"),
-        ):
-            builtin = by_name.get(name)
-            if builtin is not None and builtin.role == role:
-                options = _type_options(api, method, kwargs, raw_column, display_column)
-                by_name[name] = builtin.model_copy(update={"options": options})
+    for role in ("patrol_type", "event_type"):
+        builtin = by_name.get(role)
+        options = type_options.get(role)
+        if builtin is not None and builtin.role == role and options is not None:
+            by_name[role] = builtin.model_copy(update={"options": [ColumnOption.model_validate(o) for o in options]})
     for d in declared:
         description = ColumnDescription.model_validate(d)
         by_name[description.name] = description
