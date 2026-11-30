@@ -1,6 +1,7 @@
 from typing import Literal
 
-import geopandas as gpd
+import geopandas as gpd  # type: ignore[import-untyped]
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
@@ -110,12 +111,17 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
         if decl.kind == "category":
             options = decl.options or []
             known = {o.value for o in options}
-            for v in series.dropna():
+            try:
+                distinct = series.dropna().unique()
+            except TypeError:
+                distinct = []
+            for v in distinct:
                 if isinstance(v, (list, dict)):
                     break
-                if str(v) not in known:
-                    known.add(str(v))
-                    options.append(ColumnOption(value=str(v), declared=False))
+                text = str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
+                if text not in known:
+                    known.add(text)
+                    options.append(ColumnOption(value=text, declared=False))
             decl.options = options
         out.append(decl)
     return out
