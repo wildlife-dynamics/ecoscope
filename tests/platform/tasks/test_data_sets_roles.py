@@ -140,6 +140,36 @@ def test_task_without_a_rule_keeps_surviving_names_and_infers_new_ones():
     assert out[0].key == "species" and out[1].source == "inferred"
 
 
+def _converted_sum(new_unit):
+    _, params = _parse(
+        {
+            "task": "summarize_df",
+            "params": {
+                "summary_params": [
+                    {
+                        "display_name": "total",
+                        "aggregator": "sum",
+                        "column": "dist_meters",
+                        "original_unit": "m",
+                        "new_unit": new_unit,
+                    }
+                ]
+            },
+        }
+    )
+    return advance_columns([DIST], "summarize_df", params, pd.DataFrame({"total": [1.0]}))[0]
+
+
+def test_summarize_unit_converted_aggregate_takes_the_new_unit():
+    total = _converted_sum("km")
+    assert (total.role, total.unit) == ("distance", "km")
+
+
+def test_summarize_unit_converted_to_an_unsupported_unit_keeps_the_role_without_a_unit():
+    total = _converted_sum("km²")
+    assert (total.role, total.unit) == ("distance", None)
+
+
 def test_a_rule_on_params_it_does_not_understand_falls_back():
     frame = pd.DataFrame({"Species": ["Lion"], "events": [1]})
     for task in ("map_columns", "map_values", "summarize_df"):
