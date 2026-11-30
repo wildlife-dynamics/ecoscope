@@ -9,7 +9,7 @@ from ecoscope.platform.column_roles import ColumnDescription, ColumnOption
 from ecoscope.platform.connections import EarthRangerSource, as_backends
 from ecoscope.platform.tasks.io._earthranger import _event_type_schema
 
-_CATEGORICAL_KINDS = ("category", "multi_category")
+_OPTION_KINDS = ("text", "category", "multi_category")
 
 
 def _field_kind(field: dict) -> str:
@@ -58,6 +58,7 @@ def describe_event_details(
     types = sorted({*present, *event_types})
     taken = {str(c) for c in df.columns if c != "event_details"}
     described: dict[str, ColumnDescription] = {}
+    merged: dict[str, list[ColumnOption]] = {}
     for event_type in types:
         schema = _schema_or_empty(backends, event_type)
         properties = schema.get("properties") or {}
@@ -76,16 +77,15 @@ def describe_event_details(
                     kind=kind,  # type: ignore[arg-type]
                     label=name,
                     key=key,
-                    options=options if kind in _CATEGORICAL_KINDS else None,
                     source="earthranger",
                 )
-                continue
-            if current.kind != kind:
+                merged[key] = []
+            elif current.kind != kind:
                 current.kind = "text"
-                current.options = None
-            elif current.options is not None:
-                known = {o.raw for o in current.options}
-                current.options += [o for o in options if o.raw not in known]
+            known = {o.raw for o in merged[key]}
+            merged[key] += [o for o in options if o.raw not in known]
+    for key, d in described.items():
+        d.options = merged[key] or None if d.kind in _OPTION_KINDS else None
     return [d.model_dump(exclude_none=True) for d in described.values()]
 
 
