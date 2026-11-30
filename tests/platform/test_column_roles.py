@@ -153,3 +153,8 @@ def test_boolean_junk_status_keeps_its_two_declared_options():
     df = pd.DataFrame({"junk_status": [True, False, True]})
     out = describe_frame(df, BUILTIN_COLUMNS["patrol_tracks"])
     assert [(o.value, o.declared) for o in out[0].options] == [("true", True), ("false", True)]
+
+
+def test_describe_frame_names_a_non_string_column():
+    out = describe_frame(pd.DataFrame({0: [1]}), [])
+    assert [(d.name, d.kind, d.label) for d in out] == [("0", "number", "0")]
