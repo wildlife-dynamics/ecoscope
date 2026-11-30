@@ -545,3 +545,31 @@ def test_derive_then_gather_in_one_results_folder(tmp_path):
     assert columns["event_type"].kind == "category" and columns["event_type"].key == "event_type"
     assert columns["n"].kind == "number"
     assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
+
+
+@pytest.mark.parametrize("name, label", [("By kind", "By kind"), ("", "by_kind")])
+def test_a_derived_table_that_cannot_be_converted_is_named_in_the_error(tmp_path, name, label):
+    frame = pd.DataFrame({"x": [{"a": object()}]})
+    with pytest.raises(DataSetSchemaError, match=rf"^{label}: table: cannot store column 'x'"):
+        gather_data_sets(data_set="d", root_path=str(tmp_path), tables={}, derived=derived_of(frame, name=name))
+
+
+def test_a_derived_table_reaches_the_manifest_through_the_task_wrapper(tmp_path, patrol_legs_df):
+    from wt_task import task
+
+    kind = {"name": "kind", "kind": "category", "label": "Kind", "key": "kind", "source": "earthranger"}
+    manifest = (
+        task(gather_data_sets)
+        .validate()
+        .call(
+            data_set="patrols",
+            tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
+            root_path=str(tmp_path),
+            derived=derived_of(pd.DataFrame({"kind": ["a", "b"], "n": [1, 2]}), [kind], names={"legs": "Legs"}),
+        )
+    )
+    entry = manifest.tables["by_kind"]
+    assert (entry.table_type, entry.rows, entry.name) == ("table", 2, "By kind")
+    assert [(c.name, c.kind, c.key) for c in entry.columns] == [("kind", "category", "kind"), ("n", "number", None)]
+    assert manifest.tables["legs"].name == "Legs"
+    assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
