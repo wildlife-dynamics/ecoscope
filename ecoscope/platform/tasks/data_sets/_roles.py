@@ -6,6 +6,7 @@ from ecoscope.platform.column_roles import ColumnDescription, ColumnOption, defa
 
 _KEEPS_ROLE = {"sum", "mean", "min", "max"}
 _ROLES_WITH_UNIT = {"distance", "duration"}
+_UNITS = {"m", "km", "s", "d"}
 
 
 def _get(params: Any, name: str, default: Any = None) -> Any:
@@ -97,9 +98,13 @@ def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], fram
             label=display_name,
             source="step",
         )
-        converted = _get(param, "original_unit") and _get(param, "new_unit")
-        if aggregator in _KEEPS_ROLE and source and source.role in _ROLES_WITH_UNIT and not converted:
-            aggregate = aggregate.model_copy(update={"role": source.role, "unit": source.unit})
+        if aggregator in _KEEPS_ROLE and source and source.role in _ROLES_WITH_UNIT:
+            unit = source.unit
+            if _get(param, "original_unit") and _get(param, "new_unit"):
+                new_unit = _get(param, "new_unit")
+                new_unit = getattr(new_unit, "value", new_unit)
+                unit = new_unit if new_unit in _UNITS else None
+            aggregate = aggregate.model_copy(update={"role": source.role, "unit": unit})
         out.append(aggregate)
     return out
 
