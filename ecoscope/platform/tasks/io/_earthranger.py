@@ -1800,6 +1800,25 @@ def _resolve_event_details(
     return result
 
 
+def _event_type_schema(client: EarthRangerSource, event_type: str) -> dict:
+    from ecoscope.io.earthranger import ERClientNotFound
+
+    try:
+        # Try v2 endpoint first → returns canonical format
+        return _fetch_v2_schema(client, event_type)
+    except ERClientNotFound:
+        # Fall back to v1 endpoint → normalize to canonical format
+        try:
+            v1_schema = client.api._get(  # type: ignore[attr-defined]
+                f"activity/events/schema/eventtype/{event_type}"
+            )
+            return _normalize_v1_schema(v1_schema)
+        except Exception:
+            return {}
+    except Exception:
+        return {}
+
+
 @register(tags=["io"])
 def process_events_details(
     df: AnyDataFrame,
@@ -1815,27 +1834,12 @@ def process_events_details(
     if df.empty or "event_details" not in df.columns or "event_type" not in df.columns:
         return df
 
-    from ecoscope.io.earthranger import ERClientNotFound
-
     # Cache schemas to avoid repeated API calls
     schemas: dict = {}
 
     def get_schema(event_type):
         if event_type not in schemas:
-            try:
-                # Try v2 endpoint first → returns canonical format
-                schemas[event_type] = _fetch_v2_schema(client, event_type)
-            except ERClientNotFound:
-                # Fall back to v1 endpoint → normalize to canonical format
-                try:
-                    v1_schema = client.api._get(  # type: ignore[attr-defined]
-                        f"activity/events/schema/eventtype/{event_type}"
-                    )
-                    schemas[event_type] = _normalize_v1_schema(v1_schema)
-                except Exception:
-                    schemas[event_type] = {}
-            except Exception:
-                schemas[event_type] = {}
+            schemas[event_type] = _event_type_schema(client, event_type)
         return schemas[event_type]
 
     def process_row(row):

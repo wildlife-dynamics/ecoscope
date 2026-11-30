@@ -1,0 +1,122 @@
+import pandas as pd
+import pytest
+
+from ecoscope.platform.tasks.data_sets._describe import describe_event_details, unpack_event_details
+
+SIGHTING = {
+    "properties": {
+        "species": {"title": "Species", "type": "string", "enumNames": {"lion": "Lion", "leopard": "Leopard"}},
+        "number_of_animals": {"title": "Number of Animals", "type": "number"},
+        "behaviours": {
+            "title": "Behaviours",
+            "type": "array",
+            "items": {"enumNames": {"rest": "Resting", "hunt": "Hunting"}},
+        },
+        "time": {"title": "time", "type": "string"},
+    },
+    "ordered_keys": ["species", "number_of_animals", "behaviours", "time"],
+}
+CARCASS = {
+    "properties": {
+        "species": {"title": "Animal", "type": "string", "enumNames": {"lion": "Lion", "hyena": "Hyena"}},
+        "number_of_animals": {"title": "Number of Animals", "type": "string"},
+    },
+    "ordered_keys": ["species", "number_of_animals"],
+}
+
+
+@pytest.fixture
+def schemas(monkeypatch):
+    def install(by_type):
+        monkeypatch.setattr(
+            "ecoscope.platform.tasks.data_sets._describe._event_type_schema",
+            lambda client, event_type: by_type.get(event_type, {}),
+        )
+
+    return install
+
+
+def _events(rows):
+    return pd.DataFrame(rows, columns=["id", "event_type", "time", "event_details"])
+
+
+def test_one_description_per_field_key_with_titles_and_options(schemas):
+    schemas({"sighting": SIGHTING})
+    out = {c["key"]: c for c in describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)}
+    assert (out["species"]["name"], out["species"]["kind"]) == ("Species", "category")
+    assert out["species"]["options"] == [
+        {"value": "Lion", "raw": "lion", "declared": True},
+        {"value": "Leopard", "raw": "leopard", "declared": True},
+    ]
+    assert out["number_of_animals"]["kind"] == "number"
+    assert out["behaviours"]["kind"] == "multi_category"
+    assert all(c["source"] == "earthranger" for c in out.values())
+
+
+def test_shared_key_takes_first_type_title_and_merges_options(schemas):
+    schemas({"sighting": SIGHTING, "carcass": CARCASS})
+    df = _events([["1", "sighting", "t", {}], ["2", "carcass", "t", {}]])
+    out = {c["key"]: c for c in describe_event_details(df, client=None)}
+    assert out["species"]["name"] == "Animal"  # "carcass" sorts before "sighting"
+    assert [o["value"] for o in out["species"]["options"]] == ["Lion", "Hyena", "Leopard"]
+    assert out["number_of_animals"]["kind"] == "text"  # kinds disagree
+    assert len([c for c in describe_event_details(df, client=None) if c["key"] == "species"]) == 1
+
+
+def test_title_clashing_with_a_fixed_column_gets_a_prefix(schemas):
+    schemas({"sighting": SIGHTING})
+    out = {c["key"]: c for c in describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)}
+    assert out["time"]["name"] == "details_time"
+
+
+def test_selected_types_are_described_even_with_no_rows(schemas):
+    schemas({"sighting": SIGHTING})
+    out = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    assert {c["key"] for c in out} == {"species", "number_of_animals", "behaviours", "time"}
+
+
+def test_unreadable_schema_describes_nothing_and_does_not_raise(schemas):
+    schemas({})
+    assert describe_event_details(_events([["1", "mystery", "t", {"a": 1}]]), client=None) == []
+
+
+def test_unpack_writes_titles_and_keeps_unlisted_values(schemas):
+    schemas({"sighting": SIGHTING})
+    df = _events(
+        [
+            ["1", "sighting", "t", {"species": "lion", "number_of_animals": 3, "behaviours": ["rest", "hunt"]}],
+            ["2", "sighting", "t", {"species": {"name": "Cheetah", "value": "cheetah"}, "number_of_animals": 2}],
+        ]
+    )
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert "event_details" not in out.columns
+    assert out["Species"].tolist() == ["Lion", "cheetah"]
+    assert out["Number of Animals"].tolist() == [3, 2]
+    assert out["Behaviours"].tolist()[0] == ["Resting", "Hunting"]
+    assert out["details_time"].isna().all()
+
+
+def test_unpack_leaves_a_number_column_alone_when_one_value_does_not_convert(schemas):
+    schemas({"sighting": SIGHTING})
+    df = _events(
+        [
+            ["1", "sighting", "t", {"number_of_animals": "3"}],
+            ["2", "sighting", "t", {"number_of_animals": "unknown"}],
+        ]
+    )
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert out["Number of Animals"].tolist() == ["3", "unknown"]
+
+
+def test_unpack_adds_empty_columns_to_an_empty_table(schemas):
+    schemas({"sighting": SIGHTING})
+    columns = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    out = unpack_event_details(_events([]), columns)
+    assert {"Species", "Number of Animals", "Behaviours", "details_time"} <= set(out.columns) and len(out) == 0
+
+
+def test_fields_in_the_data_but_not_in_any_schema_stay_as_columns(schemas):
+    schemas({})
+    df = _events([["1", "mystery", "t", {"a": 1}]])
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert out["a"].tolist() == [1]
