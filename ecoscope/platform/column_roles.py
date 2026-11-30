@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
@@ -111,6 +111,7 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
         if decl.kind == "category":
             options = decl.options or []
             known = {o.value for o in options}
+            distinct: Any
             try:
                 distinct = series.dropna().unique()
             except TypeError:
