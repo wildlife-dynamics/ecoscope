@@ -314,15 +314,13 @@ def write_table(table: pa.Table, root_path: str, table_id: str) -> tuple[str, in
     return read_path, table.num_rows
 
 
-def read_table(root_path: str, table_type: str, schema_version: str, path: str) -> pa.Table:
-    """Read and validate one table; `path` is its manifest entry's, relative to the root."""
+def read_table(root_path: str, path: str) -> pa.Table:
+    """Read one table; `path` is its manifest entry's, relative to the root."""
     if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
-        raise DataSetSchemaError(f"{table_type}: table path {path!r} leaves the data set root")
+        raise DataSetSchemaError(f"table path {path!r} leaves the data set root")
     write_path, _ = _get_path(root_path, path)
     try:
         data = write_path.read_bytes()
     except FileNotFoundError as e:
-        raise DataSetSchemaError(f"{table_type}: no table file {path} at {root_path!r}") from e
-    table = pa.ipc.open_file(pa.BufferReader(data)).read_all()
-    validate_table(table, table_type, schema_version)
-    return table
+        raise DataSetSchemaError(f"no table file {path} at {root_path!r}") from e
+    return pa.ipc.open_file(pa.BufferReader(data)).read_all()

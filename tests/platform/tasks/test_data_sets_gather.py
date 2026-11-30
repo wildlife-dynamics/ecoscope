@@ -69,9 +69,7 @@ def test_gather_validates_every_table_before_writing_any(tmp_path, patrol_legs_d
 
 def test_gather_writes_a_columnless_empty_spatial_frame_with_crs(tmp_path):
     gather_data_sets(data_set="p", tables=typed({"patrol_events": pd.DataFrame()}), root_path=str(tmp_path))
-    frame = table_to_frame(
-        read_table(str(tmp_path), "patrol_events", "1", table_filename("patrol_events")), "patrol_events"
-    )
+    frame = table_to_frame(read_table(str(tmp_path), table_filename("patrol_events")), "patrol_events")
     assert len(frame) == 0 and frame.crs == "EPSG:4326"
 
 
@@ -79,7 +77,7 @@ def test_gather_writes_a_columnless_empty_frame_from_the_registry_schema(tmp_pat
     manifest = gather_data_sets(data_set="p", tables=typed({"patrol_legs": pd.DataFrame()}), root_path=str(tmp_path))
     assert manifest.tables["patrol_legs"].rows == 0
     assert (tmp_path / "data_sets" / "patrol_legs.arrow").exists()
-    frame = table_to_frame(read_table(str(tmp_path), "patrol_legs", "1", table_filename("patrol_legs")), "patrol_legs")
+    frame = table_to_frame(read_table(str(tmp_path), table_filename("patrol_legs")), "patrol_legs")
     assert len(frame) == 0
     assert set(TABLE_TYPES["patrol_legs"].schema.names) <= set(frame.columns)
 
@@ -98,13 +96,11 @@ def test_gather_writes_a_skipped_step_as_an_empty_table(tmp_path, patrol_legs_df
     )
     assert manifest.tables["patrol_events"].rows == 0
     assert manifest.tables["patrol_legs"].rows == 2
-    frame = table_to_frame(
-        read_table(str(tmp_path), "patrol_events", "1", table_filename("patrol_events")), "patrol_events"
-    )
+    frame = table_to_frame(read_table(str(tmp_path), table_filename("patrol_events")), "patrol_events")
     assert len(frame) == 0
     assert set(TABLE_TYPES["patrol_events"].schema.names) <= set(frame.columns)
     assert frame.crs == "EPSG:4326"
-    legs = table_to_frame(read_table(str(tmp_path), "patrol_legs", "1", table_filename("patrol_legs")), "patrol_legs")
+    legs = table_to_frame(read_table(str(tmp_path), table_filename("patrol_legs")), "patrol_legs")
     assert legs["patrol_id"].tolist() == patrol_legs_df["patrol_id"].tolist()
 
 
@@ -158,11 +154,11 @@ def test_gather_writes_generic_when_allowed_and_schema_mismatches(tmp_path, patr
     }
     assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
 
-    legs = table_to_frame(read_table(str(tmp_path), "table", "1", "data_sets/legs.arrow"), "table")
+    legs = table_to_frame(read_table(str(tmp_path), "data_sets/legs.arrow"), "table")
     assert type(legs) is pd.DataFrame
     pd.testing.assert_frame_equal(legs, counts)
 
-    events = table_to_frame(read_table(str(tmp_path), "table", "1", "data_sets/events.arrow"), "table")
+    events = table_to_frame(read_table(str(tmp_path), "data_sets/events.arrow"), "table")
     assert isinstance(events, gpd.GeoDataFrame) and events.crs == "EPSG:4326"
     assert events.geometry.equals(patrol_events_gdf.geometry.reset_index(drop=True))
     assert events["details"].tolist() == [{"a": 1}, [1, 2], None]
@@ -219,7 +215,7 @@ def test_gather_accepts_a_table_declared_generic(tmp_path, patrol_legs_df):
         "anything": ("table", 2),
         "nothing": ("table", 0),
     }
-    nothing = table_to_frame(read_table(str(tmp_path), "table", "1", "data_sets/nothing.arrow"), "table")
+    nothing = table_to_frame(read_table(str(tmp_path), "data_sets/nothing.arrow"), "table")
     assert nothing.empty and len(nothing.columns) == 0
 
 
@@ -271,7 +267,7 @@ def test_gather_takes_processed_frames_through_task_validation(tmp_path, patrol_
         "legs.json",
         "tracks.json",
     ]
-    legs = table_to_frame(read_table(str(tmp_path), "table", "1", "data_sets/legs.arrow"), "table")
+    legs = table_to_frame(read_table(str(tmp_path), "data_sets/legs.arrow"), "table")
     assert legs.to_dict("records") == [{"patrol_type": "foot", "legs": 1.0}, {"patrol_type": "vehicle", "legs": 1.0}]
 
 
