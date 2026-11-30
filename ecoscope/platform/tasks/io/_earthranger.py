@@ -1855,11 +1855,15 @@ def process_events_details(
     return df
 
 
-# Leg details column -> the EarthRanger form it answers. Both forms are served on v1 only.
-_PATROL_DETAILS_FORMS = {
-    "patrol_type_details": "activity/patrols/types/{patrol_type}/schema",
-    "patrol_segment_details": "activity/patrols/segments/types/default/schema",
-}
+def _patrol_type_form_path(patrol_type: str) -> str:
+    """The patrol type's form, which ``patrol_type_details`` answers. v1 only: EarthRanger has no
+    v2 patrol routes."""
+    return f"activity/patrols/types/{patrol_type}/schema"
+
+
+# The site's shared leg form, which ``patrol_segment_details`` answers. EarthRanger has one, with
+# the value "default". v1 only.
+_SHARED_LEG_FORM_PATH = "activity/patrols/segments/types/default/schema"
 
 
 @register(tags=["io"])
@@ -1901,8 +1905,7 @@ def process_patrol_segments_details(
         A copy of ``df`` with both columns resolved. Each keeps its type: JSON strings stay
         JSON strings and dicts stay dicts.
     """
-    columns = [c for c in _PATROL_DETAILS_FORMS if c in df.columns]
-    if df.empty or not columns:
+    if df.empty or not {"patrol_type_details", "patrol_segment_details"} & set(df.columns):
         return df
     client = as_backends(client)
     type_column = "patrol_type__value" if "patrol_type__value" in df.columns else "patrol_type"
@@ -1932,12 +1935,12 @@ def process_patrol_segments_details(
         return json.dumps(resolved, ensure_ascii=False, default=str) if isinstance(raw, str) else resolved
 
     df = df.copy()
-    patrol_types = df[type_column] if type_column in df.columns else pd.Series(None, index=df.index)
-    for column in columns:
-        template = _PATROL_DETAILS_FORMS[column]
-        paths = [
-            template.format(patrol_type=t) if "{patrol_type}" not in template or (isinstance(t, str) and t) else None
-            for t in patrol_types
+    if "patrol_type_details" in df.columns:
+        patrol_types = df[type_column] if type_column in df.columns else [None] * len(df)
+        df["patrol_type_details"] = [
+            resolve(raw, _patrol_type_form_path(t) if isinstance(t, str) and t else None)
+            for raw, t in zip(df["patrol_type_details"], patrol_types)
         ]
-        df[column] = [resolve(raw, path) for raw, path in zip(df[column], paths)]
+    if "patrol_segment_details" in df.columns:
+        df["patrol_segment_details"] = [resolve(raw, _SHARED_LEG_FORM_PATH) for raw in df["patrol_segment_details"]]
     return df
