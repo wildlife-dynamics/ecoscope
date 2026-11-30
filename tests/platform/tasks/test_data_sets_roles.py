@@ -176,3 +176,17 @@ def test_a_rule_on_params_it_does_not_understand_falls_back():
         out = advance_columns([SPECIES], task, {"rename_columns": 5, "summary_params": None}, frame)
         assert [c.name for c in out] == ["Species", "events"]
         assert out[0].key == "species"
+
+
+def test_time_bucket_options_are_in_time_order():
+    frame = pd.DataFrame(
+        {
+            "month": ["March", "January", "April", "January"],
+            "time": pd.to_datetime(["2026-03-02", "2026-01-05", "2026-04-09", "2026-01-20"], utc=True),
+        }
+    )
+    params = {"time_col": "time", "groupers": [{"temporal_index": "%B"}]}
+    out = advance_columns([], "add_temporal_index", params, frame)
+    assert [o.value for o in out[0].options] == ["January", "March", "April"]
+    out = advance_columns([], "add_temporal_index", params, frame.drop(columns="time").assign(month=frame["month"]))
+    assert [o.value for o in out[0].options] == ["April", "January", "March"]
