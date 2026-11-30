@@ -52,9 +52,9 @@ def _schema_or_empty(client: Any, event_type: str) -> dict:
 
 @register(tags=["io"])
 def describe_event_details(
-    df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
+    df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)],
     client: EarthRangerSource,
-    event_types: list[str] = [],  # noqa: B006
+    event_types: Annotated[list[str], Field(exclude=True)] = [],  # noqa: B006
 ) -> list[dict[str, Any]]:
     """Describe one column per event detail field key, from each event type's EarthRanger schema."""
     backends = as_backends(client) if client is not None else None
@@ -113,8 +113,10 @@ def _title(value: Any, titles: dict[str, str]) -> Any:
 
 @register(tags=["io"])
 def unpack_event_details(
-    df: Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
-    columns: list[dict[str, Any]],
+    df: Annotated[
+        AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
+    ],
+    columns: Annotated[list[dict[str, Any]], Field(exclude=True)],
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
     """Replace `event_details` with one column per described field key."""
     if len(df.columns) == 0:
@@ -165,10 +167,12 @@ def _type_options(api: Any, method: str, kwargs: dict, raw_column: str, display_
 
 @register(tags=["io"])
 def describe_columns(
-    df: Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty)],
+    df: Annotated[
+        AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
+    ],
     table_type: str,
     client: EarthRangerSource | None = None,
-    declared: list[dict[str, Any]] = [],  # noqa: B006
+    declared: Annotated[list[dict[str, Any]], Field(exclude=True)] = [],  # noqa: B006
 ) -> list[dict[str, Any]]:
     """Describe every column of `df` from built-in roles, declared descriptions, then inference."""
     get_table_type(table_type)
