@@ -155,7 +155,10 @@ def gather_data_sets(
         if df.empty and len(df.columns) == 0:
             converted[table_id] = TABLE_TYPES[GENERIC_TABLE_TYPE].schema.empty_table()
         else:
-            converted[table_id] = frame_to_table(df, GENERIC_TABLE_TYPE)
+            try:
+                converted[table_id] = frame_to_table(df, GENERIC_TABLE_TYPE)
+            except DataSetSchemaError as e:
+                raise DataSetSchemaError(f"{derived_table['name'] or table_id}: {e}") from e
         written_as[table_id] = GENERIC_TABLE_TYPE
 
     entries = {}
