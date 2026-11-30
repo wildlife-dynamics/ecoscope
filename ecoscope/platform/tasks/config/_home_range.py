@@ -1,7 +1,9 @@
+import logging
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 from wt_task import task  # type: ignore[import-untyped]
 
@@ -39,6 +41,8 @@ from ecoscope.platform.tasks.preprocessing._preprocessing import (  # type: igno
     TrajectoryGDF,
     convert_trajectory_to_relocations,
 )
+
+logger = logging.getLogger(__name__)
 
 # Per-variant field wrappers below (RJSF field-blanking workaround - see
 # module docstring). Each wrapper's own title is hidden via a uiSchema entry
@@ -297,9 +301,71 @@ def set_home_range_args(
 def call_home_range_from_args(
     trajectory_gdf: TrajectoryAnnotation,
     args: HomeRangeMethodArgs,
+    groupby_cols: Annotated[
+        list[str] | SkipJsonSchema[None],
+        Field(
+            description=(
+                "Columns to group the trajectory by. Each distinct combination gets its own home range,"
+                " with the group values as columns, e.g. ['season'] or ['subject_name', 'season']."
+                " Leave empty for one home range over the whole trajectory."
+            ),
+        ),
+    ] = None,
+    drop_null_groups: Annotated[
+        bool,
+        Field(
+            description=(
+                "Leave out segments with no value in a groupby column. If false, those segments form"
+                " their own group. Only used with groupby_cols."
+            ),
+        ),
+    ] = True,
 ) -> TimeDensityReturnGDF:
     """Run whichever method `args` selected and return its result in the
-    shared percentile/geometry/area_sqkm shape."""
+    shared percentile/geometry/area_sqkm shape.
+
+    With `groupby_cols`, the trajectory is split by those columns and the method
+    runs on each group on its own, so each group's rows are exactly what an
+    ungrouped call on that group alone gives. The group values are added as
+    columns after `area_sqkm`. This gives, for example, a home range per season
+    within each subject in a spec that already maps over subjects, which
+    `split_groups` + `mapvalues` can't nest.
+
+    The grouped result is always a GeoDataFrame in `args.crs`, even when a group
+    produces no polygons. With no segments left to use, it is empty but keeps the
+    percentile/geometry/area_sqkm and group columns, so later steps that select
+    them still work.
+    """
+    if not groupby_cols:
+        return _call_home_range(trajectory_gdf, args)
+
+    missing = [col for col in groupby_cols if col not in trajectory_gdf.columns]
+    if missing:
+        raise ValueError(f"groupby_cols not found in the trajectory: {missing}")
+
+    import geopandas as gpd  # type: ignore[import-untyped]
+    import pandas as pd
+
+    columns = ["percentile", "geometry", "area_sqkm", *groupby_cols]
+    if drop_null_groups:
+        trajectory_gdf = trajectory_gdf.dropna(subset=groupby_cols)
+
+    parts = []
+    for keys, group in trajectory_gdf.groupby(groupby_cols, dropna=drop_null_groups):
+        labels: dict[str, Any] = dict(zip(groupby_cols, keys if isinstance(keys, tuple) else (keys,)))
+        parts.append(_call_home_range(cast(AnyGeoDataFrame, group.copy()), args).assign(**labels))
+
+    if not parts:
+        logger.warning("Home range by %s: no segments to use, result is empty", groupby_cols)
+        return cast(TimeDensityReturnGDF, gpd.GeoDataFrame(columns=columns, geometry="geometry", crs=args.crs))
+
+    # A group ETD can't build a raster for comes back as a plain DataFrame with no CRS,
+    # so rebuild the GeoDataFrame to keep geometry and CRS whatever order groups come in.
+    result = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=args.crs)
+    return cast(TimeDensityReturnGDF, result[columns])
+
+
+def _call_home_range(trajectory_gdf: AnyGeoDataFrame, args: HomeRangeMethodArgs) -> TimeDensityReturnGDF:
     if isinstance(args, EtdMethodArgs):
         return (
             task(calculate_elliptical_time_density)
