@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from ecoscope.platform.column_roles import ColumnDescription, ColumnOption
 from ecoscope.platform.tasks.data_sets._roles import advance_columns
@@ -190,3 +191,119 @@ def test_time_bucket_options_are_in_time_order():
     assert [o.value for o in out[0].options] == ["January", "March", "April"]
     out = advance_columns([], "add_temporal_index", params, frame.drop(columns="time").assign(month=frame["month"]))
     assert [o.value for o in out[0].options] == ["April", "January", "March"]
+
+
+def _real_and_frameless(described, frame, raw_step):
+    from ecoscope.platform.tasks.data_sets._steps import _flat, _run
+
+    task, params = _parse(raw_step)
+    real = list(_flat(_run(frame, task, params)).columns)
+    return real, advance_columns(described, task, params, None)
+
+
+_FRAME = pd.DataFrame(
+    {
+        "Species": ["Lion", "Leopard", "Lion"],
+        "dist_meters": [1.0, 2.0, None],
+        "time": pd.to_datetime(["2026-01-05", "2026-02-07", "2026-02-09"], utc=True),
+        "taken": ["a", "b", "c"],
+    }
+)
+_DESCRIBED = [SPECIES, DIST, _col("time", "time"), _col("taken", "text")]
+_COUNT = {"display_name": "n", "aggregator": "count", "column": "dist_meters"}
+
+
+@pytest.mark.parametrize(
+    "raw_step",
+    [
+        {"task": "filter_df", "params": {"column_name": "Species", "op": "equal", "value": "Lion"}},
+        {"task": "sort_values", "params": {"column_name": "dist_meters"}},
+        {"task": "fill_na", "params": {"value": 0, "columns": ["dist_meters"]}},
+        {"task": "convert_values_to_timezone", "params": {"columns": ["time"], "timezone": "Africa/Nairobi"}},
+        {"task": "map_values", "params": {"column_name": "Species", "value_map": {"Lion": "Big cat"}}},
+        {"task": "map_columns", "params": {"drop_columns": ["taken"], "rename_columns": {"Species": "Animal"}}},
+        {"task": "map_columns", "params": {"retain_columns": ["time", "Species"]}},
+        {"task": "map_columns", "params": {"rename_columns": {"Species": "taken"}}},
+        {"task": "map_columns", "params": {"rename_columns": {"Species": "taken"}, "duplicate_strategy": "overwrite"}},
+        {"task": "map_columns", "params": {"rename_columns": {"Species": "taken"}, "duplicate_strategy": "skip"}},
+        {
+            "task": "add_temporal_index",
+            "params": {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}, {"temporal_index": "%B"}]},
+        },
+        {"task": "summarize_df", "params": {"groupby_cols": ["Species", "taken"], "summary_params": [_COUNT]}},
+        {"task": "summarize_df", "params": {"summary_params": [_COUNT]}},
+        {"task": "summarize_df", "params": {"summary_params": [_COUNT], "reset_index": True}},
+        {
+            "task": "summarize_df",
+            "params": {
+                "groupby_cols": ["taken"],
+                "reset_index": True,
+                "summary_params": [_COUNT, {"display_name": "kinds", "aggregator": "unique", "column": "Species"}],
+            },
+        },
+    ],
+)
+def test_a_rule_without_a_frame_names_and_orders_columns_as_the_task_does(raw_step):
+    real, out = _real_and_frameless(_DESCRIBED, _FRAME.copy(), raw_step)
+    assert [c.name for c in out] == real
+
+
+def test_add_temporal_index_without_a_frame_moves_an_existing_bucket_to_the_front():
+    frame = _FRAME.assign(**{"TemporalGrouper_%Y-%m": ["x", "y", "z"]})
+    described = [*_DESCRIBED, _col("TemporalGrouper_%Y-%m", "text")]
+    step = {"task": "add_temporal_index", "params": {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}]}}
+    real, out = _real_and_frameless(described, frame, step)
+    assert [c.name for c in out] == real
+    assert (out[0].kind, out[0].role) == ("category", "time_bucket")
+
+
+def test_add_temporal_index_without_a_frame_adds_buckets_without_options():
+    _, params = _parse(
+        {"task": "add_temporal_index", "params": {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}]}}
+    )
+    out = advance_columns([SPECIES], "add_temporal_index", params, None)
+    assert out[0] == ColumnDescription(
+        name="TemporalGrouper_%Y-%m", kind="category", role="time_bucket", label="TemporalGrouper %Y-%m", source="step"
+    )
+    assert out[1] == SPECIES
+
+
+def test_summarize_without_a_frame_keeps_group_descriptions_and_aggregate_roles():
+    _, params = _parse(
+        {
+            "task": "summarize_df",
+            "params": {
+                "groupby_cols": ["Species"],
+                "summary_params": [
+                    {"display_name": "total", "aggregator": "sum", "column": "dist_meters"},
+                    {"display_name": "kinds", "aggregator": "unique", "column": "Species"},
+                ],
+            },
+        }
+    )
+    out = advance_columns([SPECIES, DIST], "summarize_df", params, None)
+    assert out[0] == SPECIES
+    assert (out[1].name, out[1].kind, out[1].role, out[1].unit, out[1].source) == (
+        "total",
+        "number",
+        "distance",
+        "m",
+        "step",
+    )
+    assert (out[2].name, out[2].kind) == ("kinds", "text")
+
+
+def test_map_columns_without_a_frame_keeps_the_moved_descriptions():
+    _, params = _parse(
+        {
+            "task": "map_columns",
+            "params": {"retain_columns": ["dist_meters", "Species"], "rename_columns": {"Species": "Animal"}},
+        }
+    )
+    out = advance_columns([SPECIES, DIST], "map_columns", params, None)
+    assert [(c.name, c.key, c.role) for c in out] == [("dist_meters", None, "distance"), ("Animal", "species", None)]
+
+
+def test_without_a_frame_a_task_without_a_rule_or_a_failing_rule_leaves_the_descriptions():
+    assert advance_columns([SPECIES, DIST], "some_future_task", {}, None) == [SPECIES, DIST]
+    assert advance_columns([SPECIES], "summarize_df", {"summary_params": None}, None) == [SPECIES]
