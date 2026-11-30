@@ -2,7 +2,14 @@ import geopandas as gpd
 import pandas as pd
 from shapely.geometry import LineString, Point
 
-from ecoscope.platform.column_roles import ColumnDescription, ColumnOption, describe_frame, infer_column
+from ecoscope.platform.column_roles import (
+    BUILTIN_COLUMNS,
+    ColumnDescription,
+    ColumnOption,
+    describe_frame,
+    infer_column,
+)
+from ecoscope.platform.data_sets import TABLE_TYPES
 
 
 def test_infer_kinds_from_dtype():
@@ -116,3 +123,27 @@ def test_declared_category_with_list_cells_keeps_declared_options():
     ]
     out = describe_frame(df, declared)[0]
     assert [(o.value, o.declared) for o in out.options] == [("Lion", True)]
+
+
+def _by_name(table_type):
+    return {c.name: c for c in BUILTIN_COLUMNS[table_type]}
+
+
+def test_every_table_type_has_declarations_covering_its_registered_fields():
+    assert set(BUILTIN_COLUMNS) == set(TABLE_TYPES)
+    for name, table_type in TABLE_TYPES.items():
+        assert set(table_type.schema.names) <= set(_by_name(name)), name
+
+
+def test_builtin_roles_and_units():
+    tracks, events, legs = _by_name("patrol_tracks"), _by_name("patrol_events"), _by_name("patrol_legs")
+    assert (tracks["dist_meters"].role, tracks["dist_meters"].unit) == ("distance", "m")
+    assert (tracks["timespan_seconds"].role, tracks["timespan_seconds"].unit) == ("duration", "s")
+    assert (tracks["geometry"].kind, tracks["geometry"].geometry_type) == ("geometry", "line")
+    assert tracks["patrol_type"].role == "patrol_type" and tracks["patrol_type__value"].kind == "category"
+    assert (events["id"].kind, events["id"].role) == ("id", "event_id")
+    assert events["event_type"].role == "event_type" and events["geometry"].geometry_type == "point"
+    assert legs["patrol_subject"].role == "subject_id"
+    assert (legs["leg_member_days"].role, legs["leg_member_days"].unit) == ("duration", "d")
+    assert _by_name("spatial_feature_groups")["metadata"].kind == "other"
+    assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)

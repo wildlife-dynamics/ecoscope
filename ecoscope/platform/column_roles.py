@@ -119,3 +119,73 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
             decl.options = options
         out.append(decl)
     return out
+
+
+def _builtin(
+    name: str,
+    kind: Kind,
+    role: Role | None = None,
+    unit: Unit | None = None,
+    geometry_type: GeometryType | None = None,
+    options: list[ColumnOption] | None = None,
+) -> ColumnDescription:
+    return ColumnDescription(
+        name=name,
+        kind=kind,
+        role=role,
+        label=default_label(name),
+        options=options,
+        geometry_type=geometry_type,
+        unit=unit,
+        source="builtin",
+    )
+
+
+_PATROL_ID = _builtin("patrol_id", "id", "patrol_id")
+_PATROL_IDENTITY = [
+    _builtin("patrol_serial_number", "id"),
+    _builtin("patrol_type", "category", "patrol_type"),
+    _builtin("patrol_type__value", "category"),
+    _builtin("segment_start", "time"),
+    _builtin("segment_end", "time"),
+]
+_EVENT_COLUMNS = [
+    _builtin("id", "id", "event_id"),
+    _builtin("event_type", "category", "event_type"),
+    _builtin("time", "time"),
+    _builtin("geometry", "geometry", geometry_type="point"),
+]
+
+BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
+    "table": [],
+    "patrol_tracks": [
+        _PATROL_ID,
+        *_PATROL_IDENTITY,
+        _builtin("geometry", "geometry", geometry_type="line"),
+        _builtin("dist_meters", "number", "distance", "m"),
+        _builtin("timespan_seconds", "number", "duration", "s"),
+        _builtin("speed_kmhr", "number"),
+        _builtin("heading", "number"),
+        _builtin("junk_status", "category", options=[ColumnOption(value="true"), ColumnOption(value="false")]),
+        _builtin("groupby_col", "id"),
+    ],
+    "patrol_events": [_PATROL_ID, *_EVENT_COLUMNS],
+    "events": _EVENT_COLUMNS,
+    "patrol_legs": [
+        _PATROL_ID,
+        *_PATROL_IDENTITY,
+        _builtin("patrol_segment_id", "id"),
+        _builtin("patrol_subject", "id", "subject_id"),
+        _builtin("leg_active_seconds", "number", "duration", "s"),
+        _builtin("patrol_elapsed_seconds", "number", "duration", "s"),
+        _builtin("leg_member_days", "number", "duration", "d"),
+    ],
+    "spatial_feature_groups": [
+        _builtin("pk", "id"),
+        _builtin("name", "text"),
+        _builtin("short_name", "text"),
+        _builtin("feature_type", "category"),
+        _builtin("metadata", "other"),
+        _builtin("geometry", "geometry", geometry_type="polygon"),
+    ],
+}
