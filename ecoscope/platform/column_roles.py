@@ -1,3 +1,4 @@
+import re
 from typing import Any, Literal
 
 import geopandas as gpd  # type: ignore[import-untyped]
@@ -21,6 +22,8 @@ _GEOMETRY_TYPES: dict[str, GeometryType] = {
     "Polygon": "polygon",
     "MultiPolygon": "polygon",
 }
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
 class ColumnOption(BaseModel):
@@ -71,9 +74,11 @@ def infer_column(name: str, series: pd.Series) -> ColumnDescription:
     elif pd.api.types.is_numeric_dtype(series):
         kind = "number"
     elif series.dtype == object:
-        first = series.dropna().head(1)
-        if len(first) and isinstance(first.iloc[0], (list, dict)):
+        values = series.dropna()
+        if len(values) and isinstance(values.iloc[0], (list, dict)):
             kind = "other"
+        elif len(values) and all(isinstance(v, str) and _UUID.fullmatch(v) for v in values):
+            kind = "id"
     return ColumnDescription(
         name=name,
         kind=kind,
@@ -116,13 +121,15 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
                 distinct = series.dropna().unique()
             except TypeError:
                 distinct = []
+            found = []
             for v in distinct:
                 if isinstance(v, (list, dict)):
                     break
                 text = str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
                 if text not in known:
                     known.add(text)
-                    options.append(ColumnOption(value=text, declared=False))
+                    found.append(text)
+            options += [ColumnOption(value=text, declared=False) for text in sorted(found, key=str.casefold)]
             decl.options = options
         out.append(decl)
     return out
@@ -135,12 +142,13 @@ def _builtin(
     unit: Unit | None = None,
     geometry_type: GeometryType | None = None,
     options: list[ColumnOption] | None = None,
+    label: str | None = None,
 ) -> ColumnDescription:
     return ColumnDescription(
         name=name,
         kind=kind,
         role=role,
-        label=default_label(name),
+        label=label or default_label(name),
         options=options,
         geometry_type=geometry_type,
         unit=unit,
@@ -152,13 +160,19 @@ _PATROL_ID = _builtin("patrol_id", "id", "patrol_id")
 _PATROL_IDENTITY = [
     _builtin("patrol_serial_number", "id"),
     _builtin("patrol_type", "category", "patrol_type"),
-    _builtin("patrol_type__value", "category"),
-    _builtin("segment_start", "time"),
-    _builtin("segment_end", "time"),
+    _builtin("patrol_type__value", "category", label="Patrol Type ID"),
+    _builtin("patrol_segment_id", "id"),
+    _builtin("patrol_subject", "category"),
+    _builtin("patrol_subject_id", "id", "subject_id", label="Patrol Subject ID"),
 ]
+_SEGMENT_TIMES = [_builtin("segment_start", "time"), _builtin("segment_end", "time")]
 _EVENT_COLUMNS = [
     _builtin("id", "id", "event_id"),
+    _builtin("serial_number", "id"),
     _builtin("event_type", "category", "event_type"),
+    _builtin("event_type__value", "category", label="Event Type ID"),
+    _builtin("event_category", "category"),
+    _builtin("state", "category"),
     _builtin("time", "time"),
     _builtin("geometry", "geometry", geometry_type="point"),
 ]
@@ -168,6 +182,9 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
     "patrol_tracks": [
         _PATROL_ID,
         *_PATROL_IDENTITY,
+        *_SEGMENT_TIMES,
+        _builtin("patrol_status", "category"),
+        _builtin("subject_id", "id"),
         _builtin("geometry", "geometry", geometry_type="line"),
         _builtin("dist_meters", "number", "distance", "m"),
         _builtin("timespan_seconds", "number", "duration", "s"),
@@ -176,13 +193,12 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("junk_status", "category", options=[ColumnOption(value="true"), ColumnOption(value="false")]),
         _builtin("groupby_col", "id"),
     ],
-    "patrol_events": [_PATROL_ID, *_EVENT_COLUMNS],
+    "patrol_events": [_PATROL_ID, *_PATROL_IDENTITY, *_EVENT_COLUMNS],
     "events": _EVENT_COLUMNS,
     "patrol_legs": [
         _PATROL_ID,
         *_PATROL_IDENTITY,
-        _builtin("patrol_segment_id", "id"),
-        _builtin("patrol_subject", "id", "subject_id"),
+        *_SEGMENT_TIMES,
         _builtin("leg_active_seconds", "number", "duration", "s"),
         _builtin("patrol_elapsed_seconds", "number", "duration", "s"),
         _builtin("leg_member_days", "number", "duration", "d"),

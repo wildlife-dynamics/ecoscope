@@ -4,6 +4,7 @@
     "kind": "category",
     "label": "Herd Type",
     "key": "herd_type",
+    "keys": {"elephant_sigthing_test": "herd_type"},
     "options": [
       {"value": "Bull Only", "raw": "bull_only", "declared": true},
       {"value": "Female Only", "raw": "female_only", "declared": true},
@@ -16,6 +17,7 @@
     "kind": "number",
     "label": "How many elephants are in the group?",
     "key": "how_many_elephants_are_in_the_group",
+    "keys": {"elephant_sigthing_test": "how_many_elephants_are_in_the_group"},
     "source": "earthranger"
   },
   {
@@ -23,6 +25,7 @@
     "kind": "number",
     "label": "How many identifiable individuals?",
     "key": "how_many_identifiable_individuals",
+    "keys": {"elephant_sigthing_test": "how_many_identifiable_individuals"},
     "source": "earthranger"
   },
   {
@@ -30,6 +33,7 @@
     "kind": "text",
     "label": "Name of collared elephant",
     "key": "name_of_collared_elephant",
+    "keys": {"elephant_sigthing_test": "name_of_collared_elephant"},
     "source": "earthranger"
   }
 ]
