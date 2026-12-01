@@ -4,11 +4,32 @@ from pathlib import Path
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pytest
+from pydantic import Field, create_model
 from wt_registry.jsonschema import jsonschema_from_task_func
 
+from ecoscope.platform.column_slots import ColumnSlot
 from ecoscope.platform.data_sets import DataSetSchemaError
-from ecoscope.platform.tasks.data_sets import gather_data_sets, read_data_set_manifest, read_data_set_table
-from ecoscope.platform.tasks.data_sets._read import STUDIO_COLUMNS_KEYWORD, STUDIO_TABLE_KEYWORD, TableRef
+from ecoscope.platform.tasks.data_sets import (
+    CategoryValueTable,
+    DataSetTable,
+    PatrolEventsTable,
+    PatrolLegsTable,
+    PatrolTracksTable,
+    PatrolTrajectoriesTable,
+    SpatialFeatureGroupsTable,
+    gather_data_sets,
+    read_category_value_table,
+    read_data_set_manifest,
+    read_data_set_table,
+    read_patrol_events_table,
+    read_patrol_legs_table,
+    read_patrol_tracks_table,
+    read_patrol_trajectories_table,
+    read_spatial_feature_groups_table,
+    slots_of,
+)
+from ecoscope.platform.tasks.data_sets._read import _read_table
+from ecoscope.platform.tasks.data_sets._sources import SlotColumns, column_slot
 
 
 def typed(tables):
@@ -32,28 +53,46 @@ def roots(data_set_root):
 
 
 def ref(table_id, data_set="patrols"):
-    return TableRef(data_set=data_set, table_id=table_id)
+    return DataSetTable(data_set=data_set, table=table_id)
+
+
+def with_slots(slots, source, columns=None):
+    """`source` as the model of an input with these slots, and these columns chosen."""
+    fields = {s["slot"]: (str | None, column_slot(**s)) for s in slots}
+    model_columns = create_model("Columns", __base__=SlotColumns, **fields)
+    model = create_model("Source", __base__=DataSetTable, columns=(model_columns, Field(default_factory=model_columns)))
+    return model(data_set=source.data_set, table=source.table, columns=columns or {})
 
 
 def test_read_table_returns_geodataframe_for_spatial_type(roots, patrol_events_gdf):
-    gdf = read_data_set_table(data_set_roots=roots, binding="patrol_events", table=ref("patrol_events"))
+    gdf = read_data_set_table(data_set_roots=roots, source=ref("patrol_events"))
     assert isinstance(gdf, gpd.GeoDataFrame) and len(gdf) == len(patrol_events_gdf)
 
 
 def test_read_table_accepts_file_url_root(data_set_root):
     roots = json.dumps({"patrols": Path(data_set_root).as_uri()})
-    assert len(read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("patrol_legs"))) == 2
+    assert len(read_data_set_table(data_set_roots=roots, source=ref("patrol_legs"))) == 2
 
 
-def test_read_table_without_a_table_chosen_names_the_binding(roots):
+@pytest.mark.parametrize(
+    "source", [DataSetTable(), DataSetTable(data_set="patrols"), DataSetTable(data_set="patrols", table="")]
+)
+def test_read_table_without_a_table_chosen(roots, source):
+    with pytest.raises(DataSetSchemaError, match=r"^table: no table chosen$"):
+        read_data_set_table(data_set_roots=roots, source=source)
+
+
+def test_a_patrol_read_without_a_table_chosen_names_its_input(roots):
     with pytest.raises(DataSetSchemaError, match=r"^patrol_tracks: no table chosen$"):
-        read_data_set_table(data_set_roots=roots, binding="patrol_tracks")
+        read_patrol_tracks_table(data_set_roots=roots, source=PatrolTracksTable())
 
 
 def test_read_table_data_set_absent_from_roots_lists_ids(data_set_root):
     roots = json.dumps({"subjects": data_set_root, "patrols": data_set_root})
-    with pytest.raises(DataSetSchemaError, match=r"^legs: no data set 'events' bound; bound: patrols, subjects$"):
-        read_data_set_table(data_set_roots=roots, binding="legs", table=ref("patrol_legs", "events"))
+    with pytest.raises(
+        DataSetSchemaError, match=r"^patrol_legs: no data set 'events' bound; bound: patrols, subjects$"
+    ):
+        read_patrol_legs_table(data_set_roots=roots, source=PatrolLegsTable(data_set="events", table="patrol_legs"))
 
 
 def test_read_table_takes_its_table_as_the_form_gives_it(roots):
@@ -62,48 +101,42 @@ def test_read_table_takes_its_table_as_the_form_gives_it(roots):
     df = (
         task(read_data_set_table)
         .validate()
-        .call(data_set_roots=roots, binding="legs", table={"data_set": "patrols", "table_id": "patrol_legs"})
+        .call(data_set_roots=roots, source={"data_set": "patrols", "table": "patrol_legs"})
     )
     assert len(df) == 2
 
 
 def test_read_table_missing_from_manifest_names_available_types(roots):
     with pytest.raises(DataSetSchemaError, match=r"patrol_tracks.*available: patrol_events, patrol_legs"):
-        read_data_set_table(data_set_roots=roots, binding="patrol_tracks", table=ref("patrol_tracks"))
+        read_data_set_table(data_set_roots=roots, source=ref("patrol_tracks"))
 
 
 def test_read_table_missing_manifest_names_type_and_root(tmp_path):
     root = str(tmp_path / "empty")
-    with pytest.raises(DataSetSchemaError, match=r"patrol_legs.*no data set manifest.*empty"):
-        read_data_set_table(
-            data_set_roots=json.dumps({"patrols": root}), binding="patrol_legs", table=ref("patrol_legs")
-        )
+    with pytest.raises(DataSetSchemaError, match=r"^table.*no data set manifest.*empty"):
+        read_data_set_table(data_set_roots=json.dumps({"patrols": root}), source=ref("patrol_legs"))
 
 
 def test_read_table_rejects_non_object_roots():
     with pytest.raises(DataSetSchemaError, match="not a JSON object"):
-        read_data_set_table(data_set_roots="[]", binding="patrol_tracks")
+        read_data_set_table(data_set_roots="[]", source=DataSetTable())
 
 
 def test_read_table_rejects_invalid_json_roots():
     with pytest.raises(DataSetSchemaError, match="not a JSON object"):
-        read_data_set_table(data_set_roots="{nope", binding="patrol_tracks")
+        read_data_set_table(data_set_roots="{nope", source=DataSetTable())
 
 
 @pytest.mark.parametrize("root", [None, 3, {"url": "x", "table_id": "patrol_legs"}])
 def test_read_table_rejects_a_root_that_is_not_a_string(root):
     with pytest.raises(DataSetSchemaError, match="not a JSON object of data set id to results root"):
-        read_data_set_table(
-            data_set_roots=json.dumps({"patrols": root}), binding="patrol_legs", table=ref("patrol_legs")
-        )
+        read_data_set_table(data_set_roots=json.dumps({"patrols": root}), source=ref("patrol_legs"))
 
 
 def test_read_table_wraps_an_invalid_manifest(data_set_root, roots):
     (Path(data_set_root) / "data_sets" / "manifest.json").write_text('{"data_set": "patrols"}')
-    with pytest.raises(
-        DataSetSchemaError, match=r"patrol_legs.*invalid data set manifest.*" + Path(data_set_root).name
-    ):
-        read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("patrol_legs"))
+    with pytest.raises(DataSetSchemaError, match=r"^table.*invalid data set manifest.*" + Path(data_set_root).name):
+        read_data_set_table(data_set_roots=roots, source=ref("patrol_legs"))
 
 
 def test_read_table_follows_the_manifest_path(data_set_root, roots):
@@ -113,14 +146,14 @@ def test_read_table_follows_the_manifest_path(data_set_root, roots):
     m = json.loads(p.read_text())
     m["tables"]["patrol_legs"]["path"] = "data_sets/legs-v1.arrow"
     p.write_text(json.dumps(m))
-    df = read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("patrol_legs"))
+    df = read_data_set_table(data_set_roots=roots, source=ref("patrol_legs"))
     assert len(df) > 0
 
 
 def test_read_table_wraps_a_missing_table_file(data_set_root, roots):
     (Path(data_set_root) / "data_sets" / "patrol_legs.arrow").unlink()
-    with pytest.raises(DataSetSchemaError, match=r"patrol_legs.*no table file.*" + Path(data_set_root).name):
-        read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("patrol_legs"))
+    with pytest.raises(DataSetSchemaError, match=r"^table.*no table file.*" + Path(data_set_root).name):
+        read_data_set_table(data_set_roots=roots, source=ref("patrol_legs"))
 
 
 def test_read_table_returns_empty_frame_for_zero_rows(tmp_path, patrol_events_gdf):
@@ -128,7 +161,7 @@ def test_read_table_returns_empty_frame_for_zero_rows(tmp_path, patrol_events_gd
         data_set="p", tables=typed({"patrol_events": patrol_events_gdf.iloc[0:0]}), root_path=str(tmp_path)
     )
     roots = json.dumps({"p": str(tmp_path)})
-    assert len(read_data_set_table(data_set_roots=roots, binding="patrol_events", table=ref("patrol_events", "p"))) == 0
+    assert len(read_data_set_table(data_set_roots=roots, source=ref("patrol_events", "p"))) == 0
 
 
 def test_manifest_lists_tables(data_set_root):
@@ -149,33 +182,27 @@ def two_legs_root(tmp_path, patrol_legs_df):
     return str(tmp_path)
 
 
-def test_a_binding_picks_its_table_by_id(two_legs_root, patrol_legs_df):
-    """The workflow names a binding; which table it gets is the table chosen for it."""
+def test_an_input_picks_its_table_by_id(two_legs_root, patrol_legs_df):
     roots = json.dumps({"patrols": two_legs_root})
-    assert len(read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("legs_vehicles"))) == 1
-    assert len(read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("legs_rangers"))) == len(
-        patrol_legs_df
-    )
+    assert len(read_data_set_table(data_set_roots=roots, source=ref("legs_vehicles"))) == 1
+    assert len(read_data_set_table(data_set_roots=roots, source=ref("legs_rangers"))) == len(patrol_legs_df)
 
 
-def test_a_workflow_may_read_two_tables_through_two_bindings(two_legs_root):
+def test_a_workflow_may_read_two_tables_through_two_inputs(two_legs_root):
     roots = json.dumps({"patrols": two_legs_root})
-    read = {
-        i: len(read_data_set_table(data_set_roots=roots, binding=i, table=ref(i)))
-        for i in ("legs_rangers", "legs_vehicles")
-    }
+    read = {i: len(read_data_set_table(data_set_roots=roots, source=ref(i))) for i in ("legs_rangers", "legs_vehicles")}
     assert read["legs_vehicles"] == 1 and read["legs_rangers"] > 1
 
 
 def test_read_refuses_a_bound_table_that_cannot_fill_a_slot(roots):
     slots = [{"slot": "leg_seconds", "kind": "number", "role": "duration", "label": "Leg time"}]
     with pytest.raises(DataSetSchemaError, match=r"legs: Leg time \(slot_unfilled\) in table patrol_events of patrols"):
-        read_data_set_table(data_set_roots=roots, binding="legs", slots=slots, table=ref("patrol_events"))
+        _read_table(roots, with_slots(slots, ref("patrol_events")), "legs")
 
 
 def test_read_names_a_bound_table_the_data_set_does_not_have(roots):
     with pytest.raises(DataSetSchemaError, match=r"no table 'legs_vehicles'.*available: patrol_events, patrol_legs"):
-        read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("legs_vehicles"))
+        read_data_set_table(data_set_roots=roots, source=ref("legs_vehicles"))
 
 
 def test_a_manifest_from_before_table_ids_still_reads(data_set_root, roots):
@@ -185,7 +212,7 @@ def test_a_manifest_from_before_table_ids_still_reads(data_set_root, roots):
     for entry in m["tables"].values():
         del entry["table_type"]
     p.write_text(json.dumps(m))
-    df = read_data_set_table(data_set_roots=roots, binding="patrol_legs", table=ref("patrol_legs"))
+    df = read_data_set_table(data_set_roots=roots, source=ref("patrol_legs"))
     assert len(df) == 2
 
 
@@ -213,23 +240,27 @@ def generic_root(tmp_path, patrol_events_gdf, patrol_legs_df):
 
 
 def bound(root, table_id):
-    return {"data_set_roots": json.dumps({"patrols": root}), "table": ref(table_id)}
+    return {"data_set_roots": json.dumps({"patrols": root}), "source": ref(table_id)}
+
+
+def read_bound(root, table_id, slots, name="t"):
+    return _read_table(json.dumps({"patrols": root}), with_slots(slots, ref(table_id)), name)
 
 
 def test_read_binds_a_table_whatever_its_type(generic_root, patrol_events_gdf):
     assert read_data_set_manifest(data_set_root=generic_root).tables["events"].table_type == "patrol_events"
-    gdf = read_data_set_table(**bound(generic_root, "events"), binding="table")
+    gdf = read_data_set_table(**bound(generic_root, "events"))
     assert isinstance(gdf, gpd.GeoDataFrame) and gdf.crs == "EPSG:4326"
     assert gdf["patrol_id"].tolist() == patrol_events_gdf["patrol_id"].tolist()
 
 
 def test_read_binds_a_generic_table(generic_root):
     assert read_data_set_manifest(data_set_root=generic_root).tables["legs"].table_type == "table"
-    df = read_data_set_table(**bound(generic_root, "legs"), binding="table")
+    df = read_data_set_table(**bound(generic_root, "legs"))
     assert not isinstance(df, gpd.GeoDataFrame)
     assert df.to_dict("list") == {"patrol_type": ["foot", "vehicle"], "size": [1, 1]}
 
-    gdf = read_data_set_table(**bound(generic_root, "sightings"), binding="shown")
+    gdf = read_data_set_table(**bound(generic_root, "sightings"))
     assert (
         isinstance(gdf, gpd.GeoDataFrame) and gdf.crs == "EPSG:4326" and list(gdf.columns) == ["event_type", "geometry"]
     )
@@ -238,7 +269,7 @@ def test_read_binds_a_generic_table(generic_root):
 def test_read_refuses_a_generic_table_that_cannot_fill_a_slot(generic_root):
     slots = [{"slot": "patrol", "kind": "id", "role": "patrol_id"}]
     with pytest.raises(DataSetSchemaError, match=r"legs: Patrol \(slot_unfilled\) in table legs of patrols"):
-        read_data_set_table(**bound(generic_root, "legs"), binding="legs", slots=slots)
+        read_bound(generic_root, "legs", slots, "legs")
 
 
 def slot(name, kind="number", **kw):
@@ -256,30 +287,26 @@ def ab_root(tmp_path):
     return str(tmp_path)
 
 
-def read(root, slots, columns=None, binding="t"):
-    return read_data_set_table(
-        data_set_roots=json.dumps({"d": root}), binding=binding, slots=slots, table=ref("t", "d"), columns=columns or {}
-    )
+def read(root, slots, columns=None):
+    return _read_table(json.dumps({"d": root}), with_slots(slots, ref("t", "d"), columns), "t")
 
 
 def test_read_binds_by_name_and_needs_no_table_type(generic_root):
-    df = read_data_set_table(**bound(generic_root, "legs"), binding="events")
+    df = read_data_set_table(**bound(generic_root, "legs"))
     assert list(df.columns) == ["patrol_type", "size"]
 
 
 def test_read_renames_each_bound_column_to_its_slot(generic_root):
-    df = read_data_set_table(**bound(generic_root, "legs"), binding="legs", slots=[slot("value", "number")])
+    df = read_bound(generic_root, "legs", [slot("value", "number")])
     assert list(df.columns) == ["patrol_type", "value"] and df["value"].tolist() == [1, 1]
 
 
 def test_read_resolves_slots_by_itself_when_no_column_is_chosen(ab_root):
-    df = read_data_set_table(
-        data_set_roots=json.dumps({"d": ab_root}), binding="t", slots=[slot("text", "text")], table=ref("t", "d")
-    )
+    df = read(ab_root, [slot("text", "text")])
     assert df["text"].tolist() == ["x", "y"] and list(df.columns) == ["a", "b", "text"]
 
 
-def test_read_uses_the_columns_the_binding_chose(ab_root):
+def test_read_uses_the_columns_chosen(ab_root):
     df = read(ab_root, [slot("number")], columns={"number": "b"})
     assert df["number"].tolist() == [10.0, 20.0] and df["a"].tolist() == [1.0, 2.0] and "b" not in df
 
@@ -350,22 +377,18 @@ def test_read_of_a_table_without_columns_takes_the_roles_of_its_table_type(tmp_p
     m = json.loads(p.read_text())
     del m["tables"]["patrol_tracks"]["columns"]
     p.write_text(json.dumps(m))
-    df = read_data_set_table(
-        data_set_roots=json.dumps({"d": root}),
-        binding="patrol_tracks",
-        table=ref("patrol_tracks", "d"),
-        slots=[slot("distance", "number", role="distance")],
-    )
+    source = with_slots([slot("distance", "number", role="distance")], ref("patrol_tracks", "d"))
+    df = _read_table(json.dumps({"d": root}), source, "patrol_tracks")
     assert "distance" in df.columns and "dist_meters" not in df.columns
 
 
 def test_read_returns_a_geodataframe_when_the_table_has_geometry(generic_root):
-    gdf = read_data_set_table(**bound(generic_root, "sightings"), binding="s", slots=[slot("kind", "category")])
+    gdf = read_bound(generic_root, "sightings", [slot("kind", "category")])
     assert isinstance(gdf, gpd.GeoDataFrame) and gdf["kind"].notna().all()
 
 
 def test_read_keeps_the_active_geometry_when_it_is_renamed(generic_root):
-    gdf = read_data_set_table(**bound(generic_root, "sightings"), binding="s", slots=[slot("shape", "geometry")])
+    gdf = read_bound(generic_root, "sightings", [slot("shape", "geometry")])
     assert isinstance(gdf, gpd.GeoDataFrame) and gdf.geometry.name == "shape" and "geometry" not in gdf
 
 
@@ -381,7 +404,6 @@ SUMMARIZE = {
         "summary_params": [{"display_name": "n", "aggregator": "count", "column": "time"}],
     },
 }
-CATEGORY_AND_VALUE = [slot("category", "category"), slot("value", "number")]
 
 
 def test_an_empty_derived_table_reads_with_the_columns_of_its_steps(tmp_path, patrol_events_gdf):
@@ -394,12 +416,9 @@ def test_an_empty_derived_table_reads_with_the_columns_of_its_steps(tmp_path, pa
         tables=[{"table_id": "by_type", "name": "By type", "source": "events", "steps": [SUMMARIZE]}],
     )
     gather_data_sets(data_set="d", tables={}, root_path=root, derived=derived)
-    df = read_data_set_table(
+    df = read_category_value_table(
         data_set_roots=json.dumps({"d": root}),
-        binding="t",
-        slots=CATEGORY_AND_VALUE,
-        table=ref("by_type", "d"),
-        columns={"category": "event_type", "value": "n"},
+        source=CategoryValueTable(data_set="d", table="by_type", columns={"category": "event_type", "value": "n"}),
     )
     assert list(df.columns) == ["category", "value"] and df.empty
 
@@ -422,8 +441,8 @@ def test_an_empty_table_with_steps_reads_with_the_columns_of_its_steps(tmp_path,
         ("event_type", "category", "event_type"),
         ("n", "number", None),
     ]
-    df = read_data_set_table(
-        data_set_roots=json.dumps({"d": root}), binding="t", slots=CATEGORY_AND_VALUE, table=ref("events", "d")
+    df = read_category_value_table(
+        data_set_roots=json.dumps({"d": root}), source=CategoryValueTable(data_set="d", table="events")
     )
     assert list(df.columns) == ["category", "value"] and df.empty
 
@@ -449,33 +468,183 @@ def test_a_skipped_table_without_steps_is_still_its_registered_empty_table(tmp_p
     entry = manifest.tables["legs"]
     assert (entry.table_type, entry.rows) == ("patrol_legs", 0)
     assert entry.columns == BUILTIN_COLUMNS["patrol_legs"]
-    written = read_data_set_table(data_set_roots=json.dumps({"d": root}), binding="legs", table=ref("legs", "d"))
+    written = read_data_set_table(data_set_roots=json.dumps({"d": root}), source=ref("legs", "d"))
     assert list(written.columns) == TABLE_TYPES["patrol_legs"].schema.empty_table().column_names
 
 
-def test_slots_is_not_in_the_form_schema():
-    props = jsonschema_from_task_func(read_data_set_table)["properties"]
-    assert "slots" not in props and "binding" not in props and "data_set_roots" not in props
+def test_an_empty_column_is_resolved_as_if_none_was_chosen(tmp_path, patrol_events_gdf):
+    from ecoscope.platform.tasks.data_sets import derive_data_set_tables
+
+    root = str(tmp_path)
+    derived = derive_data_set_tables(
+        sources={"events": {"frame": patrol_events_gdf, "columns": [EVENT_TYPE]}},
+        root_path=root,
+        tables=[{"table_id": "by_type", "name": "By type", "source": "events", "steps": [SUMMARIZE]}],
+    )
+    gather_data_sets(data_set="d", tables={}, root_path=root, derived=derived)
+    df = read_category_value_table(
+        data_set_roots=json.dumps({"d": root}),
+        source=CategoryValueTable(data_set="d", table="by_type", columns={"category": "", "value": "n"}),
+    )
+    assert list(df.columns) == ["category", "value"] and len(df) > 0
 
 
-def test_table_and_columns_are_in_the_form_schema():
+def test_a_patrol_read_names_its_input_in_slot_problems(roots):
+    with pytest.raises(DataSetSchemaError) as e:
+        read_patrol_tracks_table(
+            data_set_roots=roots, source=PatrolTracksTable(data_set="patrols", table="patrol_legs")
+        )
+    assert str(e.value).splitlines()[0] == "patrol_tracks: Geometry (slot_unfilled) in table patrol_legs of patrols"
+
+
+def test_a_patrol_read_fills_its_slots_from_their_defaults(roots, patrol_legs_df):
+    df = read_patrol_legs_table(data_set_roots=roots, source=PatrolLegsTable(data_set="patrols", table="patrol_legs"))
+    assert len(df) == len(patrol_legs_df) and {s.slot for s in slots_of(PatrolLegsTable)} <= set(df)
+
+
+TRANSFORM = "ecoscope:transform"
+DATA_SET_PROPERTY = {
+    "default": None,
+    TRANSFORM: [{"transformer": "StudioDataSetResolver", "transformer_kws": {}}],
+    "title": "Data set",
+    "type": "string",
+}
+TABLE_PROPERTY = {
+    "default": None,
+    TRANSFORM: [{"transformer": "StudioTableResolver", "transformer_kws": {"depends_on_relative": "data_set"}}],
+    "title": "Table",
+    "type": "string",
+}
+COLUMN_TRANSFORM = [{"transformer": "StudioColumnResolver", "transformer_kws": {"depends_on_relative": "../table"}}]
+
+
+def test_the_generic_read_form_is_a_data_set_and_a_table():
     schema = jsonschema_from_task_func(read_data_set_table)
-    assert schema["properties"] == {
-        "table": {
-            "allOf": [{"$ref": "#/$defs/TableRef"}],
-            "default": None,
-            "title": "Table",
-            "description": "The table this input reads.",
-            STUDIO_TABLE_KEYWORD: True,
-        },
-        "columns": {
-            "additionalProperties": {"type": "string"},
-            "default": {},
-            "title": "Columns",
+    assert schema["properties"] == {"source": {"$ref": "#/$defs/DataSetTable", "title": ""}}
+    assert schema["$defs"] == {
+        "DataSetTable": {
+            "properties": {"data_set": DATA_SET_PROPERTY, "table": TABLE_PROPERTY},
+            "title": "DataSetTable",
             "type": "object",
-            "description": "The column chosen for a slot, by slot name.",
-            STUDIO_COLUMNS_KEYWORD: True,
+        }
+    }
+
+
+def test_the_category_value_read_form_adds_a_column_per_slot():
+    schema = jsonschema_from_task_func(read_category_value_table)
+    assert schema["properties"] == {"source": {"$ref": "#/$defs/CategoryValueTable", "title": ""}}
+    assert schema["$defs"] == {
+        "CategoryValueColumns": {
+            "properties": {
+                "category": {
+                    "default": None,
+                    "ecoscope:column_slot": {"kind": "category", "label": "Category", "slot": "category"},
+                    TRANSFORM: COLUMN_TRANSFORM,
+                    "title": "Category",
+                    "type": "string",
+                },
+                "value": {
+                    "default": None,
+                    "ecoscope:column_slot": {"kind": "number", "label": "Value", "slot": "value"},
+                    TRANSFORM: COLUMN_TRANSFORM,
+                    "title": "Value",
+                    "type": "string",
+                },
+            },
+            "title": "CategoryValueColumns",
+            "type": "object",
+        },
+        "CategoryValueTable": {
+            "properties": {
+                "data_set": DATA_SET_PROPERTY,
+                "table": TABLE_PROPERTY,
+                "columns": {"allOf": [{"$ref": "#/$defs/CategoryValueColumns"}], "title": "Columns"},
+            },
+            "title": "CategoryValueTable",
+            "type": "object",
         },
     }
-    assert (STUDIO_TABLE_KEYWORD, STUDIO_COLUMNS_KEYWORD) == ("ecoscope:studio_table", "ecoscope:studio_columns")
-    assert schema["$defs"]["TableRef"]["required"] == ["data_set", "table_id"]
+
+
+@pytest.mark.parametrize(
+    "task, model",
+    [
+        (read_data_set_table, DataSetTable),
+        (read_category_value_table, CategoryValueTable),
+        (read_patrol_tracks_table, PatrolTracksTable),
+        (read_patrol_trajectories_table, PatrolTrajectoriesTable),
+        (read_patrol_events_table, PatrolEventsTable),
+        (read_patrol_legs_table, PatrolLegsTable),
+        (read_spatial_feature_groups_table, SpatialFeatureGroupsTable),
+    ],
+)
+def test_each_read_form_is_its_source_alone(task, model):
+    schema = jsonschema_from_task_func(task)
+    assert schema["properties"] == {"source": {"$ref": f"#/$defs/{model.__name__}", "title": ""}}
+    source = schema["$defs"][model.__name__]["properties"]
+    assert (source["data_set"], source["table"]) == (DATA_SET_PROPERTY, TABLE_PROPERTY)
+    if slots_of(model):
+        columns = schema["$defs"][f"{model.__name__.removesuffix('Table')}Columns"]["properties"]
+        assert [c[TRANSFORM] for c in columns.values()] == [COLUMN_TRANSFORM] * len(slots_of(model))
+        assert [c["title"] for c in columns.values()] == [s.label for s in slots_of(model)]
+
+
+PATROL_TRACKS = [
+    {"slot": "geometry", "kind": "geometry", "geometry_type": "line", "default": "geometry"},
+    {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
+    {"slot": "segment_start", "kind": "time", "default": "segment_start"},
+    {"slot": "segment_end", "kind": "time", "default": "segment_end"},
+    {"slot": "dist_meters", "kind": "number", "role": "distance", "default": "dist_meters"},
+    {"slot": "timespan_seconds", "kind": "number", "role": "duration", "default": "timespan_seconds"},
+]
+WIDGET_SLOTS = {
+    "bar-chart table": [
+        {"slot": "category", "kind": "category", "label": "Category"},
+        {"slot": "value", "kind": "number", "label": "Value"},
+    ],
+    "generic-table table": [],
+    "patrol-encounter-rate-map patrol_tracks": PATROL_TRACKS,
+    "patrol-effort-table and patrol-encounter-rate-stats patrol_tracks": PATROL_TRACKS
+    + [
+        {"slot": "groupby_col", "kind": "id", "default": "groupby_col", "label": "Group"},
+        {"slot": "speed_kmhr", "kind": "number", "default": "speed_kmhr", "label": "Speed (km/h)"},
+        {"slot": "heading", "kind": "number", "default": "heading", "label": "Heading"},
+        {"slot": "junk_status", "kind": "category", "default": "junk_status", "label": "Junk status"},
+    ],
+    "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events": [
+        {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},
+        {"slot": "id", "kind": "id", "role": "event_id", "default": "id"},
+        {"slot": "event_type", "kind": "category", "role": "event_type", "default": "event_type"},
+        {"slot": "time", "kind": "time", "default": "time"},
+        {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
+    ],
+    "patrol-effort-table and patrol-encounter-rate-stats patrol_legs": [
+        {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
+        {"slot": "patrol_segment_id", "kind": "id", "default": "patrol_segment_id"},
+        {"slot": "segment_start", "kind": "time", "default": "segment_start"},
+        {"slot": "segment_end", "kind": "time", "default": "segment_end"},
+        {"slot": "leg_active_seconds", "kind": "number", "role": "duration", "default": "leg_active_seconds"},
+        {"slot": "patrol_elapsed_seconds", "kind": "number", "role": "duration", "default": "patrol_elapsed_seconds"},
+        {"slot": "leg_member_days", "kind": "number", "role": "duration", "default": "leg_member_days"},
+    ],
+    "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups": [
+        {"slot": "geometry", "kind": "geometry", "geometry_type": "polygon", "default": "geometry"},
+        {"slot": "metadata", "kind": "other", "default": "metadata"},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "model, widget_step",
+    [
+        (CategoryValueTable, "bar-chart table"),
+        (DataSetTable, "generic-table table"),
+        (PatrolTracksTable, "patrol-encounter-rate-map patrol_tracks"),
+        (PatrolTrajectoriesTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_tracks"),
+        (PatrolEventsTable, "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events"),
+        (PatrolLegsTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_legs"),
+        (SpatialFeatureGroupsTable, "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups"),
+    ],
+)
+def test_slots_of_a_model_are_those_of_the_widget_steps_it_replaces(model, widget_step):
+    assert slots_of(model) == [ColumnSlot.model_validate(s) for s in WIDGET_SLOTS[widget_step]]

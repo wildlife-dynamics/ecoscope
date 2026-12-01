@@ -1,0 +1,155 @@
+from typing import Any
+
+from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
+
+from ecoscope.platform.annotations import CacheableModel
+from ecoscope.platform.column_roles import GeometryType, Kind, Role
+from ecoscope.platform.column_slots import ColumnSlot
+
+TRANSFORM_KEYWORD = "ecoscope:transform"
+COLUMN_SLOT_KEYWORD = "ecoscope:column_slot"
+
+
+def _transform(transformer: str, **kws: str) -> dict[str, Any]:
+    return {TRANSFORM_KEYWORD: [{"transformer": transformer, "transformer_kws": kws}]}
+
+
+def column_slot(
+    slot: str,
+    kind: Kind,
+    *,
+    role: Role | None = None,
+    geometry_type: GeometryType | None = None,
+    default: str | None = None,
+    optional: bool = False,
+    label: str | None = None,
+) -> Any:
+    """The field of a columns model that holds the column chosen for one slot.
+
+    `slot` is the field's own name. The field's title is the slot's label, and the slot
+    itself is kept in the field's schema, for `slots_of` to read back.
+    """
+    definition = ColumnSlot(
+        slot=slot, kind=kind, role=role, geometry_type=geometry_type, default=default, optional=optional, label=label
+    )
+    return Field(
+        default=None,
+        title=definition.label,
+        json_schema_extra={
+            **_transform("StudioColumnResolver", depends_on_relative="../table"),
+            COLUMN_SLOT_KEYWORD: definition.model_dump(mode="json", exclude_defaults=True),
+        },
+    )
+
+
+class SlotColumns(BaseModel, CacheableModel):
+    """The column chosen for each slot of an input; one `column_slot` field per slot."""
+
+
+class DataSetTable(BaseModel, CacheableModel):
+    data_set: str | SkipJsonSchema[None] = Field(
+        default=None, title="Data set", json_schema_extra=_transform("StudioDataSetResolver")
+    )
+    table: str | SkipJsonSchema[None] = Field(
+        default=None, title="Table", json_schema_extra=_transform("StudioTableResolver", depends_on_relative="data_set")
+    )
+
+
+class CategoryValueColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot("category", "category", label="Category")
+    value: str | SkipJsonSchema[None] = column_slot("value", "number", label="Value")
+
+
+class CategoryValueTable(DataSetTable):
+    columns: CategoryValueColumns = Field(default_factory=CategoryValueColumns, title="Columns")
+
+
+class PatrolTracksColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
+    segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
+    segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
+    dist_meters: str | SkipJsonSchema[None] = column_slot(
+        "dist_meters", "number", role="distance", default="dist_meters"
+    )
+    timespan_seconds: str | SkipJsonSchema[None] = column_slot(
+        "timespan_seconds", "number", role="duration", default="timespan_seconds"
+    )
+
+
+class PatrolTracksTable(DataSetTable):
+    columns: PatrolTracksColumns = Field(default_factory=PatrolTracksColumns, title="Columns")
+
+
+class PatrolTrajectoriesColumns(PatrolTracksColumns):
+    groupby_col: str | SkipJsonSchema[None] = column_slot("groupby_col", "id", default="groupby_col", label="Group")
+    speed_kmhr: str | SkipJsonSchema[None] = column_slot(
+        "speed_kmhr", "number", default="speed_kmhr", label="Speed (km/h)"
+    )
+    heading: str | SkipJsonSchema[None] = column_slot("heading", "number", default="heading", label="Heading")
+    junk_status: str | SkipJsonSchema[None] = column_slot(
+        "junk_status", "category", default="junk_status", label="Junk status"
+    )
+
+
+class PatrolTrajectoriesTable(DataSetTable):
+    columns: PatrolTrajectoriesColumns = Field(default_factory=PatrolTrajectoriesColumns, title="Columns")
+
+
+class PatrolEventsColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot(
+        "geometry", "geometry", geometry_type="point", default="geometry"
+    )
+    id: str | SkipJsonSchema[None] = column_slot("id", "id", role="event_id", default="id")
+    event_type: str | SkipJsonSchema[None] = column_slot(
+        "event_type", "category", role="event_type", default="event_type"
+    )
+    time: str | SkipJsonSchema[None] = column_slot("time", "time", default="time")
+    patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
+
+
+class PatrolEventsTable(DataSetTable):
+    columns: PatrolEventsColumns = Field(default_factory=PatrolEventsColumns, title="Columns")
+
+
+class PatrolLegsColumns(SlotColumns):
+    patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
+    patrol_segment_id: str | SkipJsonSchema[None] = column_slot("patrol_segment_id", "id", default="patrol_segment_id")
+    segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
+    segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
+    leg_active_seconds: str | SkipJsonSchema[None] = column_slot(
+        "leg_active_seconds", "number", role="duration", default="leg_active_seconds"
+    )
+    patrol_elapsed_seconds: str | SkipJsonSchema[None] = column_slot(
+        "patrol_elapsed_seconds", "number", role="duration", default="patrol_elapsed_seconds"
+    )
+    leg_member_days: str | SkipJsonSchema[None] = column_slot(
+        "leg_member_days", "number", role="duration", default="leg_member_days"
+    )
+
+
+class PatrolLegsTable(DataSetTable):
+    columns: PatrolLegsColumns = Field(default_factory=PatrolLegsColumns, title="Columns")
+
+
+class SpatialFeatureGroupsColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot(
+        "geometry", "geometry", geometry_type="polygon", default="geometry"
+    )
+    metadata: str | SkipJsonSchema[None] = column_slot("metadata", "other", default="metadata")
+
+
+class SpatialFeatureGroupsTable(DataSetTable):
+    columns: SpatialFeatureGroupsColumns = Field(default_factory=SpatialFeatureGroupsColumns, title="Columns")
+
+
+def slots_of(model: type[DataSetTable]) -> list[ColumnSlot]:
+    """The column slots of an input's model, in the order of its `columns` fields."""
+    if "columns" not in model.model_fields:
+        return []
+    columns: type[SlotColumns] = model.model_fields["columns"].annotation  # type: ignore[assignment]
+    return [
+        ColumnSlot.model_validate(field.json_schema_extra[COLUMN_SLOT_KEYWORD])  # type: ignore[index]
+        for field in columns.model_fields.values()
+    ]
