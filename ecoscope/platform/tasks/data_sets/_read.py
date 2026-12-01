@@ -1,15 +1,14 @@
 import json
-from typing import Annotated, Any
+from typing import Annotated
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
-from pydantic import BaseModel, Field, ValidationError
-from pydantic.json_schema import SkipJsonSchema
+from pydantic import Field, ValidationError
 from wt_registry import register
 
-from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty, CacheableModel
+from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
 from ecoscope.platform.column_roles import BUILTIN_COLUMNS, describe_frame
-from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
+from ecoscope.platform.column_slots import resolve_slots
 from ecoscope.platform.data_sets import (
     GENERIC_TABLE_TYPE,
     MANIFEST_FILENAME,
@@ -20,13 +19,16 @@ from ecoscope.platform.data_sets import (
 )
 from ecoscope.platform.serde import _get_path
 
-STUDIO_TABLE_KEYWORD = "ecoscope:studio_table"
-STUDIO_COLUMNS_KEYWORD = "ecoscope:studio_columns"
-
-
-class TableRef(BaseModel, CacheableModel):
-    data_set: Annotated[str, Field(title="Data Set")]
-    table_id: Annotated[str, Field(title="Table")]
+from ._sources import (
+    CategoryValueTable,
+    DataSetTable,
+    PatrolEventsTable,
+    PatrolLegsTable,
+    PatrolTracksTable,
+    PatrolTrajectoriesTable,
+    SpatialFeatureGroupsTable,
+    slots_of,
+)
 
 
 def _read_manifest(root: str, table_type: str | None = None) -> DataSetManifest:
@@ -75,51 +77,7 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
     return df
 
 
-@register()
-def read_data_set_table(
-    data_set_roots: Annotated[
-        str,
-        Field(description="JSON map of data set id to its results root", exclude=True),
-    ],
-    binding: Annotated[str, Field(description="The input's name, for error messages", exclude=True)],
-    slots: Annotated[
-        list[dict[str, Any]],
-        Field(description="The column slots this widget needs filled", exclude=True),
-    ] = [],  # noqa: B006
-    table: Annotated[
-        TableRef | SkipJsonSchema[None],
-        Field(title="Table", description="The table this input reads.", json_schema_extra={STUDIO_TABLE_KEYWORD: True}),
-    ] = None,
-    columns: Annotated[
-        dict[str, str],
-        Field(
-            title="Columns",
-            description="The column chosen for a slot, by slot name.",
-            json_schema_extra={STUDIO_COLUMNS_KEYWORD: True},
-        ),
-    ] = {},  # noqa: B006
-) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
-    """Read the table chosen for this step and name its columns after the widget's slots.
-
-    A workflow names an input and the column slots it needs. Which table feeds it is
-    chosen in the form: `table` is `{"data_set": a data set's id, "table_id": the
-    table's id there}`, and `columns` is `{slot: column}` for the slots whose column was
-    chosen. Where each data set's results are is decided at run time, in the map: per
-    data set id, its results root. Each slot is filled from the chosen column, else its
-    default, else the only column that fits. Each filled slot's column is renamed to the
-    slot's name; a column already called that is kept under a suffixed name
-    (`<name>_1`, ...).
-
-    Args:
-        data_set_roots: JSON map of data set ids to results roots.
-        binding: The input's name, used in error messages.
-        slots: The column slots (`ColumnSlot` fields) the widget needs.
-        table: The data set and table to read.
-        columns: The chosen column of each slot, by slot name.
-
-    Returns:
-        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
-    """
+def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.DataFrame:
     try:
         roots = json.loads(data_set_roots)
     except json.JSONDecodeError:
@@ -127,34 +85,186 @@ def read_data_set_table(
     if not isinstance(roots, dict) or not all(isinstance(v, str) for v in roots.values()):
         raise DataSetSchemaError("ECOSCOPE_WORKFLOWS_DATA_SETS is not a JSON object of data set id to results root")
 
-    if table is None:
-        raise DataSetSchemaError(f"{binding}: no table chosen")
-    if table.data_set not in roots:
-        raise DataSetSchemaError(f"{binding}: no data set {table.data_set!r} bound; bound: {', '.join(sorted(roots))}")
-    root, table_id = roots[table.data_set], table.table_id
-    manifest = _read_manifest(root, binding)
+    if not source.data_set or not source.table:
+        raise DataSetSchemaError(f"{name}: no table chosen")
+    if source.data_set not in roots:
+        raise DataSetSchemaError(f"{name}: no data set {source.data_set!r} bound; bound: {', '.join(sorted(roots))}")
+    root, table_id = roots[source.data_set], source.table
+    manifest = _read_manifest(root, name)
     if table_id not in manifest.tables:
         raise DataSetSchemaError(
-            f"{binding}: no table {table_id!r} in the data set at {root!r}; "
+            f"{name}: no table {table_id!r} in the data set at {root!r}; "
             f"available: {', '.join(sorted(manifest.tables))}"
         )
     entry = manifest.tables[table_id]
     try:
-        arrow_table = read_table(root, entry.path)
+        table = read_table(root, entry.path)
     except DataSetSchemaError as e:
-        raise DataSetSchemaError(f"{binding}: {e}") from e
-    frame = table_to_frame(arrow_table, GENERIC_TABLE_TYPE)
+        raise DataSetSchemaError(f"{name}: {e}") from e
+    frame = table_to_frame(table, GENERIC_TABLE_TYPE)
 
-    column_slots = [ColumnSlot.model_validate(s) for s in slots]
+    column_slots = slots_of(type(source))
     if not column_slots:
-        return frame  # type: ignore[return-value]
+        return frame
+    chosen = {slot: column for slot, column in source.model_dump()["columns"].items() if column}
     builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(entry.table_type, [])]
-    resolved, problems = resolve_slots(column_slots, entry.columns or describe_frame(frame, builtin), columns)
+    resolved, problems = resolve_slots(column_slots, entry.columns or describe_frame(frame, builtin), chosen)
     if problems:
         labels = {s.slot: s.label for s in column_slots}
         raise DataSetSchemaError(
             "\n".join(
-                f"{binding}: {labels[p.slot]} ({p.code}) in table {table_id} of {manifest.data_set}" for p in problems
+                f"{name}: {labels[p.slot]} ({p.code}) in table {table_id} of {manifest.data_set}" for p in problems
             )
         )
-    return _rename_to_slots(frame, resolved)  # type: ignore[return-value]
+    return _rename_to_slots(frame, resolved)
+
+
+DataSetRoots = Annotated[str, Field(description="JSON map of data set id to its results root", exclude=True)]
+
+
+@register()
+def read_data_set_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[DataSetTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of a data set, with its columns as they are.
+
+    Which table is read is chosen in the form: `source` is `{"data_set": a data set's
+    id, "table": the table's id there}`. Where each data set's results are is decided at
+    run time, in the map: per data set id, its results root. Errors name this input
+    `table`.
+
+    The other `read_*_table` tasks read a table for an input that needs certain columns.
+    Their `source` also has `columns`: per column slot of the input, the column chosen
+    for it. A slot is filled from the chosen column, else its default, else the only
+    column that fits, and each filled slot's column is renamed to the slot's name; a
+    column already called that is kept under a suffixed name (`<name>_1`, ...).
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "table")  # type: ignore[return-value]
+
+
+@register()
+def read_category_value_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[CategoryValueTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table with a category column and a value column, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `CategoryValueTable`. Errors name this input
+    `table`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "table")  # type: ignore[return-value]
+
+
+@register()
+def read_patrol_tracks_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PatrolTracksTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of patrol track segments, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `PatrolTracksTable`. Errors name this input
+    `patrol_tracks`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+
+
+@register()
+def read_patrol_trajectories_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PatrolTrajectoriesTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of patrol track segments with their trajectory columns, its columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `PatrolTrajectoriesTable`. Errors name this input
+    `patrol_tracks`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+
+
+@register()
+def read_patrol_events_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PatrolEventsTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of patrol events, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `PatrolEventsTable`. Errors name this input
+    `patrol_events`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "patrol_events")  # type: ignore[return-value]
+
+
+@register()
+def read_patrol_legs_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PatrolLegsTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of patrol legs, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `PatrolLegsTable`. Errors name this input
+    `patrol_legs`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "patrol_legs")  # type: ignore[return-value]
+
+
+@register()
+def read_spatial_feature_groups_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[SpatialFeatureGroupsTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of spatial feature groups, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `SpatialFeatureGroupsTable`. Errors name this input
+    `spatial_feature_groups`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "spatial_feature_groups")  # type: ignore[return-value]

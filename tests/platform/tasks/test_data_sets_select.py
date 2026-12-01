@@ -5,8 +5,12 @@ import pytest
 
 import ecoscope.platform.tasks.io as tasks_io
 from ecoscope.platform.schemas import RegionsGDFSchema
-from ecoscope.platform.tasks.data_sets import gather_data_sets, read_data_set_table, select_spatial_features_group
-from ecoscope.platform.tasks.data_sets._read import TableRef
+from ecoscope.platform.tasks.data_sets import (
+    SpatialFeatureGroupsTable,
+    gather_data_sets,
+    read_spatial_feature_groups_table,
+    select_spatial_features_group,
+)
 
 
 def typed(tables):
@@ -45,10 +49,9 @@ def test_select_works_on_a_data_set_round_trip(tmp_path, all_groups_gdf):
     gather_data_sets(
         data_set="spatial", tables=typed({"spatial_feature_groups": all_groups_gdf}), root_path=str(tmp_path)
     )
-    groups = read_data_set_table(
+    groups = read_spatial_feature_groups_table(
         data_set_roots=f'{{"spatial": "{tmp_path}"}}',
-        binding="spatial_feature_groups",
-        table=TableRef(data_set="spatial", table_id="spatial_feature_groups"),
+        source=SpatialFeatureGroupsTable(data_set="spatial", table="spatial_feature_groups"),
     )
     out = select_spatial_features_group(groups=groups, spatial_features_group_name="Sectors")
     assert len(out) == 2
