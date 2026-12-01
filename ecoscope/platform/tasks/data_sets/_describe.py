@@ -70,6 +70,11 @@ def _schema_or_empty(client: Any, event_type: str) -> dict:
 _DETAIL_COLUMNS = ["event_details", "event_category", "reported_by"]
 
 
+def _with_reporter_columns(df: Any) -> Any:
+    missing = {c: None for c in ("event_category", "reported_by") if c not in df.columns}
+    return df.assign(**missing) if missing and len(df.columns) else df
+
+
 @register(tags=["io"])
 def add_details_to_patrol_events(
     df: Annotated[
@@ -77,9 +82,10 @@ def add_details_to_patrol_events(
     ],
     client: EarthRangerSource,
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
-    """Copy `event_details`, `event_category` and `reported_by` onto patrol events, fetched by event id."""
+    """Copy `event_details`, `event_category` and `reported_by` onto patrol events, fetched by event id.
+    A frame with columns always comes back with `event_category` and `reported_by`, null where unknown."""
     if df.empty or "event_details" in df.columns or "id" not in df.columns:
-        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
     ids = list(dict.fromkeys(str(i) for i in df["id"].dropna()))
     started = time.monotonic()
     fetched = _events_by_ids(as_backends(client).api, ids, include_notes=False, include_related_events=False)
@@ -89,7 +95,27 @@ def add_details_to_patrol_events(
     for col in _DETAIL_COLUMNS:
         if col in by_id.columns:
             values = df["id"].map(by_id[col])
-            df[col] = values.where(values.notna(), df[col]) if col in df.columns else values
+            current = df[col] if col in df.columns else [None] * len(df)
+            df[col] = [v if notna else c for v, notna, c in zip(values, values.notna(), current)]
+    return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
+
+
+@register()
+def set_event_type_display_names(
+    df: Annotated[
+        AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
+    ],
+    type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)],
+) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
+    """Move the event type slug to `event_type__value` and set `event_type` to its display name from
+    `type_options` (as `get_type_options` gives them); a slug with no option keeps the slug."""
+    if df.empty or "event_type" not in df.columns:
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
+    names = {o["raw"]: o["value"] for o in type_options.get("event_type", []) if o.get("raw") is not None}
+    df = df.copy()
+    if "event_type__value" not in df.columns:
+        df["event_type__value"] = df["event_type"]
+    df["event_type"] = [names.get(s, s) if isinstance(s, str) else s for s in df["event_type__value"]]
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
 
 
@@ -151,7 +177,7 @@ def _convert(series: pd.Series, kind: str, timezone: TimezoneInfo | None) -> pd.
         converted = pd.to_datetime(series, utc=True, errors="coerce", format="ISO8601").dt.tz_convert(tz)
         dates = series.map(lambda v: isinstance(v, str) and _DATE.fullmatch(v) is not None)
         if dates.any():  # a date-only value is that day in `tz`, not converted from UTC
-            converted[dates] = pd.to_datetime(series[dates], format="ISO8601").dt.tz_localize(tz)
+            converted = converted.where(~dates, pd.to_datetime(series[dates], format="ISO8601").dt.tz_localize(tz))
     else:
         return series
     return converted if _all_convert(series, converted) else series
