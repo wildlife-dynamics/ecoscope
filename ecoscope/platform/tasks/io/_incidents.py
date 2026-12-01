@@ -63,16 +63,15 @@ MEMBER_COLUMNS = [
 
 
 def _events(api: Any, **kwargs: Any) -> pd.DataFrame:
-    df = api.get_events(drop_null_geometry=False, include_details=True, include_notes=True, **kwargs)
+    df = api.get_events(**{"drop_null_geometry": False, "include_details": True, "include_notes": True, **kwargs})
     return df.reset_index() if "id" not in df.columns else df
 
 
-def _events_by_ids(api: Any, ids: list[str]) -> pd.DataFrame:
+def _events_by_ids(api: Any, ids: list[str], **kwargs: Any) -> pd.DataFrame:
     chunks = [ids[i : i + ID_CHUNK] for i in range(0, len(ids), ID_CHUNK)]
+    kwargs = {"include_related_events": True, **kwargs}
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        parts = [
-            p for p in pool.map(lambda c: _events(api, event_ids=c, include_related_events=True), chunks) if len(p)
-        ]
+        parts = [p for p in pool.map(lambda c: _events(api, event_ids=c, **kwargs), chunks) if len(p)]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["id"])
 
 

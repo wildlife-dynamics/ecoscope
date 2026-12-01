@@ -77,7 +77,7 @@ def infer_column(name: str, series: pd.Series) -> ColumnDescription:
         values = series.dropna()
         if len(values) and isinstance(values.iloc[0], (list, dict)):
             kind = "other"
-        elif len(values) and all(isinstance(v, str) and _UUID.fullmatch(v) for v in values):
+        elif pd.api.types.infer_dtype(values) == "string" and all(_UUID.fullmatch(v) for v in values.unique()):
             kind = "id"
     return ColumnDescription(
         name=name,

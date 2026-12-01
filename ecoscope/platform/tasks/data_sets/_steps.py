@@ -198,9 +198,14 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
             column.update({**by_name[str(name)].model_dump(exclude_none=True), "name": str(name), "type": kind})
         description = by_name.get(str(name))
         if kind == "boolean" or (description is not None and description.kind in ("category", "multi_category")):
+            present: Any = series.dropna()
+            try:
+                present = present.unique()
+            except TypeError:  # list cells of a multi-category column
+                pass
             distinct = {
                 str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
-                for cell in series.dropna()
+                for cell in present
                 for v in (cell if isinstance(cell, (list, tuple, np.ndarray)) else [cell])
             }
             if len(distinct) <= PREVIEW_MAX_VALUES:
