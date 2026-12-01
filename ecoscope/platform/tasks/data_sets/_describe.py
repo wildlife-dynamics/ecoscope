@@ -207,7 +207,8 @@ def _type_options(api: Any, method: str, raw_column: str, display_column: str) -
             for _, row in types.iterrows()
             if pd.notna(row[raw_column]) and pd.notna(row[display_column])
         ]
-        return sorted(options, key=lambda o: o.value.casefold())
+        unique = {o.raw: o for o in reversed(options)}
+        return sorted(unique.values(), key=lambda o: o.value.casefold())
     except Exception:
         return []
 
