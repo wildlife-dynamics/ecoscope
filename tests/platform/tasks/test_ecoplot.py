@@ -149,6 +149,26 @@ def test_draw_ecoplot(widget_id, sample_dataframe):
         assert widget_id in plot
 
 
+def test_draw_ecoplot_line_width_and_group_colors(sample_dataframe):
+    sample_dataframe["category"] = sample_dataframe["category"].map({"A": "Habiba", "B": "Salif Keita"})
+    plot = draw_ecoplot(
+        sample_dataframe,
+        group_by="category",
+        ecoplot_configs=[
+            EcoplotConfig(
+                x_col="time",
+                y_col="value",
+                color_col="color_column",
+                plot_style=PlotStyle(mode="lines", line=LineStyle(width=1.15)),
+            )
+        ],
+    )
+
+    assert '"width":1.15' in plot
+    assert '"color":"rgba(255, 0, 0, 1.0)"' in plot
+    assert '"color":"rgba(0, 0, 255, 1.0)"' in plot
+
+
 @pytest.mark.parametrize("widget_id", ["THIS IS A TEST ID", None])
 @pytest.mark.parametrize(
     "time_series_dataframe, time_interval",

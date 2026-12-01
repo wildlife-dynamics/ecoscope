@@ -55,6 +55,43 @@ def test_ecoplot(movebank_relocations):
     assert np.equal(figure.data[1].y, salif["speed_kmhr"].array).all()
 
 
+def test_ecoplot_color_col_single_column_groupby():
+    # Multi-character names: with a single grouping column the keys are scalars,
+    # so the colour must be keyed by the whole name, not its last character.
+    df = pd.DataFrame(
+        {
+            "name": ["Habiba", "Habiba", "Salif Keita", "Salif Keita"],
+            "time": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-01", "2024-01-02"]),
+            "nsd": [0.0, 1.0, 0.0, 2.0],
+            "colors": [(255, 0, 0, 255), (255, 0, 0, 255), (0, 0, 255, 255), (0, 0, 255, 255)],
+        }
+    )
+    epd = EcoPlotData(df.groupby("name"), "time", "nsd", color_col="colors", mode="lines")
+    assert set(epd.groupby_style) == {"Habiba", "Salif Keita"}
+
+    figure = ecoplot([epd])
+    colors = {trace.name: trace.marker.color for trace in figure.data}
+    assert colors == {"Habiba": "rgba(255, 0, 0, 1.0)", "Salif Keita": "rgba(0, 0, 255, 1.0)"}
+
+
+def test_ecoplot_color_col_multi_column_groupby():
+    # With several grouping columns the least significant key is still the category.
+    df = pd.DataFrame(
+        {
+            "site": ["North", "North", "South"],
+            "name": ["Habiba", "Salif Keita", "Habiba"],
+            "time": pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-01"]),
+            "nsd": [1.0, 2.0, 3.0],
+            "colors": [(255, 0, 0, 255), (0, 0, 255, 255), (255, 0, 0, 255)],
+        }
+    )
+    epd = EcoPlotData(df.groupby(["site", "name"]), "time", "nsd", color_col="colors")
+    assert epd.groupby_style == {
+        "Habiba": {"marker_color": "rgba(255, 0, 0, 1.0)"},
+        "Salif Keita": {"marker_color": "rgba(0, 0, 255, 1.0)"},
+    }
+
+
 def test_mcp(movebank_relocations):
     figure = mcp(movebank_relocations)
 
