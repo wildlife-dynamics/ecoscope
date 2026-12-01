@@ -3,10 +3,15 @@ from typing import Annotated, Any
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
-from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
+from ecoscope.platform.annotations import (
+    AnyDataFrameOrEmpty,
+    AnyGeoDataFrameOrEmpty,
+    CacheableModel,
+)
 from ecoscope.platform.column_roles import BUILTIN_COLUMNS, describe_frame
 from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
 from ecoscope.platform.data_sets import (
@@ -18,6 +23,14 @@ from ecoscope.platform.data_sets import (
     table_to_frame,
 )
 from ecoscope.platform.serde import _get_path
+
+STUDIO_TABLE_KEYWORD = "ecoscope:studio_table"
+STUDIO_COLUMNS_KEYWORD = "ecoscope:studio_columns"
+
+
+class TableRef(BaseModel, CacheableModel):
+    data_set: Annotated[str, Field(title="Data Set")]
+    table_id: Annotated[str, Field(title="Table")]
 
 
 def _read_manifest(root: str, table_type: str | None = None) -> DataSetManifest:
@@ -70,29 +83,47 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
 def read_data_set_table(
     data_set_roots: Annotated[
         str,
-        Field(description="JSON map of binding name to the table bound to it", exclude=True),
+        Field(description="JSON map of data set id to its results root", exclude=True),
     ],
-    binding: Annotated[str, Field(description="The binding's name in the map", exclude=True)],
+    binding: Annotated[str, Field(description="The input's name, for error messages", exclude=True)],
     slots: Annotated[
         list[dict[str, Any]],
         Field(description="The column slots this widget needs filled", exclude=True),
     ] = [],  # noqa: B006
+    table: Annotated[
+        TableRef | SkipJsonSchema[None],
+        Field(
+            title="Table",
+            description="The table this input reads.",
+            json_schema_extra={STUDIO_TABLE_KEYWORD: True},
+        ),
+    ] = None,
+    columns: Annotated[
+        dict[str, str],
+        Field(
+            title="Columns",
+            description="The column chosen for a slot, by slot name.",
+            json_schema_extra={STUDIO_COLUMNS_KEYWORD: True},
+        ),
+    ] = {},  # noqa: B006
 ) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
-    """Read the table bound to this step and name its columns after the widget's slots.
+    """Read the table chosen for this step and name its columns after the widget's slots.
 
-    A workflow names a binding and the column slots it needs. Which table of which data
-    set feeds the binding is decided at run time, in the map: per binding name,
-    `{"url": the data set's results root, "table_id": the table's id there, "columns":
-    {slot: column}}` (`columns` optional: the columns the binding chose), or a bare root
-    when the table's id is the binding's name. Each slot is filled from the chosen
-    column, else its default, else the only column that fits. Each filled slot's column
-    is renamed to the slot's name; a column already called that is kept under a
-    suffixed name (`<name>_1`, ...).
+    A workflow names an input and the column slots it needs. Which table feeds it is
+    chosen in the form: `table` is `{"data_set": a data set's id, "table_id": the
+    table's id there}`, and `columns` is `{slot: column}` for the slots whose column was
+    chosen. Where each data set's results are is decided at run time, in the map: per
+    data set id, its results root. Each slot is filled from the chosen column, else its
+    default, else the only column that fits. Each filled slot's column is renamed to the
+    slot's name; a column already called that is kept under a suffixed name
+    (`<name>_1`, ...).
 
     Args:
-        data_set_roots: JSON map of binding names to bound tables.
-        binding: The binding's name in the map.
+        data_set_roots: JSON map of data set ids to results roots.
+        binding: The input's name, used in error messages.
         slots: The column slots (`ColumnSlot` fields) the widget needs.
+        table: The data set and table to read.
+        columns: The chosen column of each slot, by slot name.
 
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
@@ -101,25 +132,14 @@ def read_data_set_table(
         roots = json.loads(data_set_roots)
     except json.JSONDecodeError:
         roots = None
-    if not isinstance(roots, dict):
-        raise DataSetSchemaError("ECOSCOPE_WORKFLOWS_DATA_SETS is not a JSON object")
+    if not isinstance(roots, dict) or not all(isinstance(v, str) for v in roots.values()):
+        raise DataSetSchemaError("ECOSCOPE_WORKFLOWS_DATA_SETS is not a JSON object of data set id to results root")
 
-    if binding not in roots:
-        raise DataSetSchemaError(f"{binding}: no data set bound; bound: {', '.join(sorted(roots))}")
-
-    bound = roots[binding]
-    chosen: Any = {}
-    if isinstance(bound, dict):
-        root, table_id, chosen = bound.get("url"), bound.get("table_id", binding), bound.get("columns", {})
-    else:
-        root, table_id = bound, binding
-    if (
-        not isinstance(root, str)
-        or not isinstance(table_id, str)
-        or not isinstance(chosen, dict)
-        or not all(isinstance(k, str) and isinstance(v, str) for k, v in chosen.items())
-    ):
-        raise DataSetSchemaError(f"{binding}: a binding is a results root or {{url, table_id}}, not {bound!r}")
+    if table is None:
+        raise DataSetSchemaError(f"{binding}: no table chosen")
+    if table.data_set not in roots:
+        raise DataSetSchemaError(f"{binding}: no data set {table.data_set!r} bound; bound: {', '.join(sorted(roots))}")
+    root, table_id = roots[table.data_set], table.table_id
     manifest = _read_manifest(root, binding)
     if table_id not in manifest.tables:
         raise DataSetSchemaError(
@@ -128,17 +148,16 @@ def read_data_set_table(
         )
     entry = manifest.tables[table_id]
     try:
-        table = read_table(root, entry.path)
+        arrow_table = read_table(root, entry.path)
     except DataSetSchemaError as e:
         raise DataSetSchemaError(f"{binding}: {e}") from e
-    frame = table_to_frame(table, GENERIC_TABLE_TYPE)
+    frame = table_to_frame(arrow_table, GENERIC_TABLE_TYPE)
 
     column_slots = [ColumnSlot.model_validate(s) for s in slots]
     if not column_slots:
         return frame  # type: ignore[return-value]
     builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(entry.table_type, [])]
-    columns = entry.columns or describe_frame(frame, builtin)
-    resolved, problems = resolve_slots(column_slots, columns, chosen)
+    resolved, problems = resolve_slots(column_slots, entry.columns or describe_frame(frame, builtin), columns)
     if problems:
         labels = {s.slot: s.label for s in column_slots}
         raise DataSetSchemaError(
