@@ -41,7 +41,7 @@ if you do not have it already.
     $ pixi global add \
         --environment wt-compiler \
         --git https://github.com/wildlife-dynamics/ecoscope.git \
-        --tag wizard/v0.1.0 \
+        --tag wizard/v0.1.2 \
         --subdir wizard/ecoscope-wizard-providers
     ```
 
