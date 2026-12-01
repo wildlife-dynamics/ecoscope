@@ -196,12 +196,15 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
         column: dict[str, Any] = {"name": str(name), "type": kind}
         if str(name) in by_name:
             column.update({**by_name[str(name)].model_dump(exclude_none=True), "name": str(name), "type": kind})
-        if kind in ("text", "boolean"):
-            distinct = series.dropna().unique()
+        description = by_name.get(str(name))
+        if kind == "boolean" or (description is not None and description.kind in ("category", "multi_category")):
+            distinct = {
+                str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
+                for cell in series.dropna()
+                for v in (cell if isinstance(cell, (list, tuple, np.ndarray)) else [cell])
+            }
             if len(distinct) <= PREVIEW_MAX_VALUES:
-                column["values"] = sorted(
-                    str(bool(v)).lower() if kind == "boolean" else str(v) for v in distinct.tolist()
-                )
+                column["values"] = sorted(distinct)
         columns.append(column)
 
     head = df.iloc[:PREVIEW_SAMPLE_ROWS]
