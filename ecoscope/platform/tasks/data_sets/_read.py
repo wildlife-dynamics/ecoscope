@@ -7,11 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
-from ecoscope.platform.annotations import (
-    AnyDataFrameOrEmpty,
-    AnyGeoDataFrameOrEmpty,
-    CacheableModel,
-)
+from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty, CacheableModel
 from ecoscope.platform.column_roles import BUILTIN_COLUMNS, describe_frame
 from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
 from ecoscope.platform.data_sets import (
@@ -92,11 +88,7 @@ def read_data_set_table(
     ] = [],  # noqa: B006
     table: Annotated[
         TableRef | SkipJsonSchema[None],
-        Field(
-            title="Table",
-            description="The table this input reads.",
-            json_schema_extra={STUDIO_TABLE_KEYWORD: True},
-        ),
+        Field(title="Table", description="The table this input reads.", json_schema_extra={STUDIO_TABLE_KEYWORD: True}),
     ] = None,
     columns: Annotated[
         dict[str, str],
