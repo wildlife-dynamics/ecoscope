@@ -4,6 +4,7 @@ from ._describe import (
     describe_columns,
     describe_event_details,
     get_type_options,
+    set_event_type_display_names,
     unpack_event_details,
 )
 from ._gather import gather_data_sets
@@ -55,6 +56,7 @@ __all__ = [
     "read_patrol_trajectories_table",
     "read_spatial_feature_groups_table",
     "select_spatial_features_group",
+    "set_event_type_display_names",
     "slots_of",
     "unpack_event_details",
 ]
