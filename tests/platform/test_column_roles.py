@@ -143,7 +143,7 @@ def test_builtin_roles_and_units():
     assert tracks["patrol_type"].role == "patrol_type" and tracks["patrol_type__value"].kind == "category"
     assert (events["id"].kind, events["id"].role) == ("id", "event_id")
     assert events["event_type"].role == "event_type" and events["geometry"].geometry_type == "point"
-    assert legs["patrol_subject"].role == "subject_id"
+    assert (legs["patrol_subject"].kind, legs["patrol_subject"].role) == ("category", None)
     assert (legs["leg_member_days"].role, legs["leg_member_days"].unit) == ("duration", "d")
     assert _by_name("spatial_feature_groups")["metadata"].kind == "other"
     assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)
@@ -158,3 +158,44 @@ def test_boolean_junk_status_keeps_its_two_declared_options():
 def test_describe_frame_names_a_non_string_column():
     out = describe_frame(pd.DataFrame({0: [1]}), [])
     assert [(d.name, d.kind, d.label) for d in out] == [("0", "number", "0")]
+
+
+def test_text_of_only_uuids_infers_as_id():
+    uuids = pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", None, "EF343E5D-F6C7-4867-AB33-2B2933B3BCE5"])
+    assert infer_column("u", uuids).kind == "id"
+    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", "eco_1"])).kind == "text"
+    assert infer_column("u", pd.Series([None, None], dtype=object)).kind == "text"
+    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", 3])).kind == "text"
+
+
+def test_category_options_from_data_are_sorted_after_the_declared_ones():
+    declared = [
+        ColumnDescription(name="c", kind="category", label="c", source="builtin", options=[ColumnOption(value="z")])
+    ]
+    out = describe_frame(pd.DataFrame({"c": ["b", "z", "A", "c"]}), declared)[0]
+    assert [(o.value, o.declared) for o in out.options] == [("z", True), ("A", False), ("b", False), ("c", False)]
+
+
+def test_type_and_subject_columns_are_declared_on_every_patrol_table():
+    for table_type in ("patrol_tracks", "patrol_events", "patrol_legs"):
+        cols = _by_name(table_type)
+        assert (cols["patrol_type"].label, cols["patrol_type"].role) == ("Patrol type", "patrol_type")
+        assert (cols["patrol_type__value"].label, cols["patrol_type__value"].kind) == ("Patrol Type ID", "category")
+        assert (cols["patrol_subject"].label, cols["patrol_subject"].kind) == ("Patrol subject", "category")
+        subject_id = cols["patrol_subject_id"]
+        assert (subject_id.label, subject_id.kind, subject_id.role) == ("Patrol Subject ID", "id", "subject_id")
+        assert cols["patrol_segment_id"].kind == "id" and cols["patrol_serial_number"].kind == "id"
+    for table_type in ("patrol_events", "events"):
+        cols = _by_name(table_type)
+        assert (cols["event_type"].label, cols["event_type"].role) == ("Event type", "event_type")
+        assert (cols["event_type__value"].label, cols["event_type__value"].kind) == ("Event Type ID", "category")
+        assert cols["serial_number"].kind == "id" and cols["id"].kind == "id"
+        assert cols["state"].kind == "category" and cols["event_category"].kind == "category"
+    tracks = _by_name("patrol_tracks")
+    assert tracks["patrol_status"].kind == "category"
+    assert tracks["subject_id"].kind == "id" and tracks["groupby_col"].kind == "id"
+
+
+def test_one_subject_id_role_per_table():
+    for table_type, cols in BUILTIN_COLUMNS.items():
+        assert len([c for c in cols if c.role == "subject_id"]) <= 1, table_type

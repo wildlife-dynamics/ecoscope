@@ -47,7 +47,7 @@ def test_no_steps_returns_frame_and_writes_source_preview(tmp_path, events):
     source = written["steps"][0]
     assert source["rows"] == 5
     assert [{k: c[k] for k in ("name", "type", "values") if k in c} for c in source["columns"]] == [
-        {"name": "event_type", "type": "text", "values": ["carcass", "sighting", "snare"]},
+        {"name": "event_type", "type": "text"},
         {"name": "time", "type": "date"},
         {"name": "dist_meters", "type": "number"},
         {"name": "is_collected", "type": "boolean", "values": ["false", "true"]},
@@ -358,7 +358,11 @@ def test_steps_form_schema_is_a_plain_array_of_objects():
     assert not {"anyOf", "oneOf", "discriminator"} & set(keys(rest))
 
 
-def test_preview_values_only_for_low_cardinality_text(tmp_path):
+def _described(name, kind):
+    return {"name": name, "kind": kind, "label": name, "source": "builtin"}
+
+
+def test_preview_values_only_for_category_columns_of_up_to_fifty_values(tmp_path):
     df = pd.DataFrame(
         {
             "fifty": [f"v{i:02d}" for i in range(50)] + ["v00"],
@@ -366,11 +370,41 @@ def test_preview_values_only_for_low_cardinality_text(tmp_path):
             "number": range(51),
         }
     )
-    apply(df, tmp_path)
+    columns = [_described("fifty", "category"), _described("fifty_one", "category")]
+    apply_processing_steps(df=df, table_id="events", root_path=str(tmp_path), columns=columns)
     columns = {c["name"]: c for c in preview(tmp_path)["steps"][0]["columns"]}
     assert columns["fifty"]["values"] == [f"v{i:02d}" for i in range(50)]
     assert "values" not in columns["fifty_one"]
     assert "values" not in columns["number"]
+
+
+def test_preview_values_never_for_id_text_or_undescribed_columns(tmp_path):
+    df = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "note": ["x", "y"],
+            "loose": ["p", "q"],
+            "state": ["new", "active"],
+            "tags": [["b", "a"], ["c"]],
+            "flag": [True, False],
+        }
+    )
+    columns = [
+        _described("id", "id"),
+        _described("note", "text"),
+        _described("state", "category"),
+        _described("tags", "multi_category"),
+    ]
+    apply_processing_steps(df=df, table_id="events", root_path=str(tmp_path), columns=columns)
+    values = {c["name"]: c.get("values") for c in preview(tmp_path)["steps"][0]["columns"]}
+    assert values == {
+        "id": None,
+        "note": None,
+        "loose": None,
+        "state": ["active", "new"],
+        "tags": ["a", "b", "c"],
+        "flag": ["false", "true"],
+    }
 
 
 def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
@@ -586,6 +620,8 @@ def test_table_without_rows_keeps_typed_empty_columns_and_its_geometry(tmp_path,
 def test_skipped_table_with_a_table_type_starts_from_its_builtin_columns(tmp_path):
     from wt_task import SKIP_SENTINEL, task
 
+    from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+
     result = (
         task(apply_processing_steps)
         .validate()
@@ -605,7 +641,7 @@ def test_skipped_table_with_a_table_type_starts_from_its_builtin_columns(tmp_pat
     )
     assert list(result.columns) == ["event_type", "n"] and len(result) == 0
     source, summarized = preview(tmp_path)["steps"]
-    assert [c["name"] for c in source["columns"]] == ["patrol_id", "id", "event_type", "time", "geometry"]
+    assert [c["name"] for c in source["columns"]] == [c.name for c in BUILTIN_COLUMNS["patrol_events"]]
     assert summarized["columns"][0]["role"] == "event_type" and summarized["rows"] == 0
 
 
@@ -624,7 +660,8 @@ def test_skipped_table_with_a_table_type_keeps_declared_columns_and_the_shared_b
         [relabelled, extra],
         table_type="events",
     )
-    assert list(frame.columns) == ["id", "kind", "time", "geometry", "extra"]
+    names = [c.name for c in BUILTIN_COLUMNS["events"]]
+    assert list(frame.columns) == [*["kind" if n == "event_type" else n for n in names], "extra"]
     assert BUILTIN_COLUMNS["events"] == before
 
 

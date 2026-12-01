@@ -299,7 +299,7 @@ def test_table_without_declared_columns_uses_builtin_roles(tmp_path, patrol_legs
         tables={"legs": {"table_type": "patrol_legs", "frame": patrol_legs_df}},
     )
     by = {c.name: c for c in manifest.tables["legs"].columns}
-    assert by["patrol_subject"].role == "subject_id"
+    assert (by["patrol_subject"].kind, by["patrol_subject"].role) == ("category", None)
 
 
 def test_skipped_table_lists_the_builtin_columns(tmp_path):
