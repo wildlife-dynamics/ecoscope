@@ -4,6 +4,7 @@ import pytest
 from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption
 from ecoscope.platform.connections import EarthRangerBackends
 from ecoscope.platform.tasks.data_sets._describe import (
+    add_details_to_patrol_events,
     describe_columns,
     describe_event_details,
     get_type_options,
@@ -47,38 +48,110 @@ def _events(rows):
     return pd.DataFrame(rows, columns=["id", "event_type", "time", "event_details"])
 
 
-def test_one_description_per_field_key_with_titles_and_options(schemas):
+def test_one_description_per_field_title_with_options_sorted(schemas):
     schemas({"sighting": SIGHTING})
     out = {c["key"]: c for c in describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)}
     assert (out["species"]["name"], out["species"]["kind"]) == ("Species", "category")
+    assert out["species"]["keys"] == {"sighting": "species"}
     assert out["species"]["options"] == [
-        {"value": "Lion", "raw": "lion", "declared": True},
         {"value": "Leopard", "raw": "leopard", "declared": True},
+        {"value": "Lion", "raw": "lion", "declared": True},
     ]
     assert out["number_of_animals"]["kind"] == "number"
     assert out["behaviours"]["kind"] == "multi_category"
     assert all(c["source"] == "earthranger" for c in out.values())
 
 
-def test_shared_key_takes_first_type_title_and_merges_options(schemas):
+def test_one_key_under_two_titles_gives_two_columns_each_read_for_its_own_type(schemas):
     schemas({"sighting": SIGHTING, "carcass": CARCASS})
-    df = _events([["1", "sighting", "t", {}], ["2", "carcass", "t", {}]])
-    out = {c["key"]: c for c in describe_event_details(df, client=None)}
-    assert out["species"]["name"] == "Animal"  # "carcass" sorts before "sighting"
-    assert [o["value"] for o in out["species"]["options"]] == ["Lion", "Hyena", "Leopard"]
-    assert out["number_of_animals"]["kind"] == "text"  # kinds disagree
-    assert len([c for c in describe_event_details(df, client=None) if c["key"] == "species"]) == 1
+    df = _events([["1", "sighting", "t", {"species": "lion"}], ["2", "carcass", "t", {"species": "hyena"}]])
+    columns = describe_event_details(df, client=None)
+    out = {c["name"]: c for c in columns}
+    assert (out["Animal"]["keys"], out["Species"]["keys"]) == ({"carcass": "species"}, {"sighting": "species"})
+    assert out["Number of Animals"]["kind"] == "text"  # kinds disagree
+    assert out["Number of Animals"]["keys"] == {"carcass": "number_of_animals", "sighting": "number_of_animals"}
+    unpacked = unpack_event_details(df, columns)
+    assert unpacked["Species"].tolist() == ["Lion", None]
+    assert unpacked["Animal"].tolist() == [None, "Hyena"]
 
 
-def test_title_clashing_with_a_fixed_column_gets_a_prefix(schemas):
+def _field(title, enum=None):
+    return {"title": title, "type": "string", **({"enumNames": enum} if enum else {})}
+
+
+SPECIES_BY_TYPE = {
+    "wildlife_sighting_rep": {
+        "properties": {"wildlifesightingrep_species": _field("Species", {"lion": "Lion", "eland": "eland"})}
+    },
+    "hwc_rep": {
+        "properties": {
+            "hwcrep_species": _field("Species", {"elephant": "Elephant", "lion": "Lion"}),
+            "hwcrep_propertydamage": _field("Property Damage"),
+            "hwcrep_propertydamagetype": _field("Property Damage", {"crop": "Crops"}),
+        },
+        "ordered_keys": ["hwcrep_species", "hwcrep_propertydamage", "hwcrep_propertydamagetype"],
+    },
+    "injured_animal_rep": {"properties": {"injuredanimalrep_keyspecies": _field("Species", {"rhino": "Rhino"})}},
+}
+
+
+def test_same_title_across_event_types_is_one_column_read_from_each_key(schemas):
+    schemas(SPECIES_BY_TYPE)
+    df = _events(
+        [
+            ["1", "wildlife_sighting_rep", "t", {"wildlifesightingrep_species": "eland"}],
+            ["2", "hwc_rep", "t", {"hwcrep_species": "elephant", "hwcrep_propertydamage": "yes"}],
+            ["3", "injured_animal_rep", "t", {"injuredanimalrep_keyspecies": "rhino"}],
+            ["4", "hwc_rep", "t", {"hwcrep_propertydamagetype": "crop"}],
+        ]
+    )
+    columns = describe_event_details(df, client=None)
+    assert [c["name"] for c in columns] == ["Species", "Property Damage", "Property Damage (2)"]
+    species = columns[0]
+    assert species["keys"] == {
+        "hwc_rep": "hwcrep_species",
+        "injured_animal_rep": "injuredanimalrep_keyspecies",
+        "wildlife_sighting_rep": "wildlifesightingrep_species",
+    }
+    assert species["key"] == "hwcrep_species"
+    assert [(o["value"], o["raw"]) for o in species["options"]] == [
+        ("eland", "eland"),
+        ("Elephant", "elephant"),
+        ("Lion", "lion"),
+        ("Rhino", "rhino"),
+    ]
+    out = unpack_event_details(df, columns)
+    assert out["Species"].tolist() == ["eland", "Elephant", "Rhino", None]
+    assert out["Property Damage"].tolist() == [None, "yes", None, None]
+    assert out["Property Damage (2)"].tolist() == [None, None, None, "Crops"]
+    assert not {c for c in out.columns if c.startswith("details_") or c.startswith("hwcrep")}
+
+
+def test_described_columns_keep_the_published_description_shape(schemas):
+    schemas(SPECIES_BY_TYPE)
+    df = _events([["1", "hwc_rep", "t", {}], ["2", "injured_animal_rep", "t", {}]])
+    columns = describe_event_details(df, client=None)
+    out = describe_columns(unpack_event_details(df, columns), table_type="patrol_events", declared=columns)
+    assert all("keys" not in c for c in out)
+    assert ColumnDescription.model_validate(columns[0]).key == "hwcrep_species"
+
+
+def test_title_clashing_with_a_fixed_column_gets_a_number(schemas):
     schemas({"sighting": SIGHTING})
     out = {c["key"]: c for c in describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)}
-    assert out["time"]["name"] == "details_time"
+    assert out["time"]["name"] == "time (2)"
 
 
-def test_selected_types_are_described_even_with_no_rows(schemas):
+def test_only_event_types_in_the_table_are_described(schemas):
+    schemas({"sighting": SIGHTING, "carcass": CARCASS})
+    assert describe_event_details(_events([]), client=None) == []
+    out = describe_event_details(_events([["1", "carcass", "t", {}]]), client=None)
+    assert [c["name"] for c in out] == ["Animal", "Number of Animals"]
+
+
+def test_every_schema_field_is_described_even_when_no_event_fills_it(schemas):
     schemas({"sighting": SIGHTING})
-    out = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    out = describe_event_details(_events([["1", "sighting", "t", None]]), client=None)
     assert {c["key"] for c in out} == {"species", "number_of_animals", "behaviours", "time"}
 
 
@@ -100,7 +173,18 @@ def test_unpack_writes_titles_and_keeps_unlisted_values(schemas):
     assert out["Species"].tolist() == ["Lion", "cheetah"]
     assert out["Number of Animals"].tolist() == [3, 2]
     assert out["Behaviours"].tolist()[0] == ["Resting", "Hunting"]
-    assert out["details_time"].isna().all()
+    assert out["time (2)"].isna().all()
+
+
+def test_unpack_converts_date_fields_to_the_timezone(schemas):
+    from ecoscope.platform.tasks.filter import TimezoneInfo
+
+    schemas({"a": _one_field({"title": "Seen", "type": "string", "format": "date-time"})})
+    df = _events([["1", "a", "t", {"k": "2025-01-06T08:00:00Z"}]])
+    columns = describe_event_details(df, client=None)
+    assert str(unpack_event_details(df, columns)["Seen"].iloc[0]) == "2025-01-06 08:00:00+00:00"
+    nairobi = TimezoneInfo(label="Nairobi", tzCode="Africa/Nairobi", name="Nairobi", utc_offset="+03:00")
+    assert str(unpack_event_details(df, columns, timezone=nairobi)["Seen"].iloc[0]) == "2025-01-06 11:00:00+03:00"
 
 
 def test_unpack_leaves_a_number_column_alone_when_one_value_does_not_convert(schemas):
@@ -117,9 +201,9 @@ def test_unpack_leaves_a_number_column_alone_when_one_value_does_not_convert(sch
 
 def test_unpack_adds_empty_columns_to_an_empty_table(schemas):
     schemas({"sighting": SIGHTING})
-    columns = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    columns = describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)
     out = unpack_event_details(_events([]), columns)
-    assert {"Species", "Number of Animals", "Behaviours", "details_time"} <= set(out.columns) and len(out) == 0
+    assert {"Species", "Number of Animals", "Behaviours", "time (2)"} <= set(out.columns) and len(out) == 0
 
 
 def test_fields_in_the_data_but_not_in_any_schema_stay_as_columns(schemas):
@@ -152,7 +236,7 @@ def test_category_and_multi_category_types_give_text_with_the_options_united(sch
     df = _events([["1", "a", "t", {}], ["2", "b", "t", {}]])
     (out,) = describe_event_details(df, client=None)
     assert out["kind"] == "text"
-    assert [(o["value"], o["raw"]) for o in out["options"]] == [("X", "x"), ("Y", "y"), ("Z", "z")]
+    assert [(o["value"], o["raw"]) for o in out["options"]] == [("Why", "y"), ("X", "x"), ("Y", "y"), ("Z", "z")]
 
 
 def test_unpack_leaves_cells_raw_for_a_text_description_that_carries_options(schemas):
@@ -166,7 +250,7 @@ class _FakeApi:
     def get_patrol_types(self, include_inactive=False):
         return pd.DataFrame({"value": ["foot"], "display": ["Foot Patrol"]}, index=pd.Index(["u1"], name="id"))
 
-    def get_event_types(self):
+    def get_event_types(self, include_inactive=False):
         return pd.DataFrame({"value": ["sighting"], "display": ["Sighting"], "id": ["e1"]})
 
 
@@ -211,8 +295,29 @@ def test_patrol_type_options_hold_display_names(fake_client):
     assert get_type_options(fake_client)["patrol_type"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
 
 
-def test_event_type_options_hold_the_stored_value(fake_client):
-    assert get_type_options(fake_client)["event_type"] == [{"value": "sighting", "raw": "sighting", "declared": True}]
+def test_event_type_options_hold_display_names(fake_client):
+    assert get_type_options(fake_client)["event_type"] == [{"value": "Sighting", "raw": "sighting", "declared": True}]
+
+
+class _ManyTypesApi:
+    def get_patrol_types(self, include_inactive=False):
+        return pd.DataFrame({"value": ["v", "f", "a"], "display": ["vehicle", "Foot", "Aerial"]})
+
+    def get_event_types(self, include_inactive=False):
+        values, displays = ["snare", "fire", "fire"], ["Snare", "Fire", "Fire"]
+        if include_inactive:
+            values.append("old"), displays.append("old sighting")
+        return pd.DataFrame({"value": values, "display": displays})
+
+
+def test_type_options_are_sorted_by_value_with_inactive_event_types_once_each():
+    out = get_type_options(EarthRangerBackends(api=_ManyTypesApi(), warehouse=None))
+    assert [o["value"] for o in out["patrol_type"]] == ["Aerial", "Foot", "vehicle"]
+    assert [(o["value"], o["raw"]) for o in out["event_type"]] == [
+        ("Fire", "fire"),
+        ("old sighting", "old"),
+        ("Snare", "snare"),
+    ]
 
 
 def test_type_options_are_set_on_the_matching_builtin_columns(fake_client):
@@ -223,7 +328,10 @@ def test_type_options_are_set_on_the_matching_builtin_columns(fake_client):
     assert out["patrol_type"]["options"] == [{"value": "Foot Patrol", "raw": "foot", "declared": True}]
     df = pd.DataFrame({"event_type": ["sighting"]})
     out = describe_columns(df, table_type="patrol_events", type_options=get_type_options(fake_client))[0]
-    assert out["options"] == [{"value": "sighting", "raw": "sighting", "declared": True}]
+    assert out["options"] == [
+        {"value": "Sighting", "raw": "sighting", "declared": True},
+        {"value": "sighting", "declared": False},
+    ]
 
 
 def test_type_lists_that_cannot_be_read_are_empty(failing_client):
@@ -297,6 +405,7 @@ def _tags(task_func):
 
 def test_only_the_earthranger_reads_are_io_tasks():
     assert "io" in _tags(describe_event_details) and "io" in _tags(get_type_options)
+    assert "io" in _tags(add_details_to_patrol_events)
     assert "io" not in _tags(unpack_event_details) and "io" not in _tags(describe_columns)
 
 
@@ -320,6 +429,17 @@ def test_io_tasks_have_an_example_return_of_their_return_type():
     type_options = _mock_return(get_type_options)
     assert set(type_options) == {"patrol_type", "event_type"}
     assert all(ColumnOption.model_validate(o).declared for options in type_options.values() for o in options)
+
+
+def test_add_details_to_patrol_events_has_an_example_return_of_patrol_events_with_details():
+    import geopandas as gpd
+
+    example = _mock_return(add_details_to_patrol_events)
+    assert isinstance(example, gpd.GeoDataFrame) and len(example)
+    assert {"id", "event_type", "patrol_segment_id", "event_details", "event_category", "reported_by"} <= set(
+        example.columns
+    )
+    assert all(isinstance(d, dict) for d in example["event_details"])
 
 
 def _io_example(name):
@@ -349,7 +469,7 @@ def test_the_chain_on_the_example_data_declares_details_and_event_types(events):
         )
     }
     assert all(out[d["name"]]["source"] == "earthranger" for d in details)
-    declared_types = {o["value"] for o in out["event_type"]["options"] if o["declared"]}
+    declared_types = {o["raw"] for o in out["event_type"]["options"] if o["declared"]}
     assert set(events["event_type"]) <= declared_types
 
 
@@ -377,15 +497,14 @@ def test_describe_event_details_takes_a_skipped_table(schemas, named_client):
     from wt_task import SKIP_SENTINEL, task
 
     schemas({"sighting": SIGHTING})
-    out = task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er", event_types=["sighting"])
-    assert {c["key"] for c in out} == {"species", "number_of_animals", "behaviours", "time"}
+    assert task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er") == []
 
 
 def test_unpack_event_details_returns_a_skipped_table_unchanged(schemas):
     from wt_task import SKIP_SENTINEL, task
 
     schemas({"sighting": SIGHTING})
-    columns = describe_event_details(_events([]), client=None, event_types=["sighting"])
+    columns = describe_event_details(_events([["1", "sighting", "t", {}]]), client=None)
     out = task(unpack_event_details).validate().call(df=SKIP_SENTINEL, columns=columns)
     assert isinstance(out, pd.DataFrame) and len(out.columns) == 0 and out.empty
 
@@ -403,7 +522,7 @@ def test_skipped_events_table_keeps_its_type_through_the_whole_chain(schemas, na
     from ecoscope.platform.tasks.data_sets import apply_processing_steps, gather_data_sets
 
     schemas({"sighting": SIGHTING})
-    details = task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er", event_types=["sighting"])
+    details = task(describe_event_details).validate().call(df=SKIP_SENTINEL, client="er")
     unpacked = task(unpack_event_details).validate().call(df=SKIP_SENTINEL, columns=details)
     columns = task(describe_columns).validate().call(df=unpacked, table_type="patrol_events", declared=details)
     processed = (
@@ -431,8 +550,9 @@ def test_wire_only_inputs_are_not_in_the_form_schema():
     from wt_registry.jsonschema import jsonschema_from_task_func
 
     expected = {
-        describe_event_details: ({"df", "event_types"}, {"client"}),
-        unpack_event_details: ({"df", "columns"}, set()),
+        add_details_to_patrol_events: ({"df"}, {"client"}),
+        describe_event_details: ({"df"}, {"client"}),
+        unpack_event_details: ({"df", "columns", "timezone"}, set()),
         describe_columns: ({"df", "declared", "type_options", "client"}, {"table_type"}),
         get_type_options: (set(), {"client"}),
     }
@@ -441,3 +561,81 @@ def test_wire_only_inputs_are_not_in_the_form_schema():
         assert not hidden & set(properties), task_func.__name__
         assert shown <= set(properties), task_func.__name__
     assert "client" not in inspect.signature(describe_columns).parameters
+
+
+PATROL_EVENT_COLUMNS = [
+    "id",
+    "serial_number",
+    "event_type",
+    "title",
+    "state",
+    "geojson",
+    "contains",
+    "link",
+    "is_collection",
+    "priority",
+    "updated_at",
+    "created_at",
+    "patrol_id",
+    "patrol_segment_id",
+    "patrol_type",
+    "patrol_subject",
+]
+
+
+def _patrol_events(ids):
+    return pd.DataFrame(
+        {c: [f"{c}-{i}" for i in ids] if c != "id" else ids for c in PATROL_EVENT_COLUMNS},
+        index=pd.Index([10 + n for n in range(len(ids))]),
+    )
+
+
+class _EventsApi:
+    def __init__(self, known):
+        self.known = known
+        self.calls = []
+
+    def get_events(self, event_ids, **kwargs):
+        self.calls.append((list(event_ids), kwargs))
+        rows = [
+            {"id": i, "event_details": {"k": i}, "event_category": "monitoring", "reported_by": {"name": "eco_1"}}
+            for i in event_ids
+            if i in self.known
+        ]
+        return pd.DataFrame(rows, columns=["id", "event_details", "event_category", "reported_by"])
+
+
+def test_patrol_events_get_their_details_by_event_id_in_chunks(caplog):
+    import logging
+
+    ids = [f"e{i:03d}" for i in range(120)]
+    api = _EventsApi(known=set(ids) - {"e005"})
+    df = _patrol_events(ids)
+    with caplog.at_level(logging.INFO):
+        out = add_details_to_patrol_events(df, client=EarthRangerBackends(api=api, warehouse=None))
+    assert [len(c) for c, _ in api.calls] == [50, 50, 20]
+    assert all(kw["include_details"] and kw["drop_null_geometry"] is False for _, kw in api.calls)
+    assert out.index.tolist() == df.index.tolist() and out["id"].tolist() == ids
+    assert list(out.columns) == [*PATROL_EVENT_COLUMNS, "event_details", "event_category", "reported_by"]
+    assert out["event_details"].iloc[0] == {"k": "e000"} and out["reported_by"].iloc[1] == {"name": "eco_1"}
+    assert pd.isna(out["event_details"].iloc[5]) and pd.isna(out["event_category"].iloc[5])
+    assert "Fetched 119 of 120 patrol events" in caplog.text
+    assert "event_details" not in df.columns
+
+
+def test_patrol_events_that_already_have_details_or_no_rows_are_returned_unchanged():
+    api = _EventsApi(known={"e1"})
+    client = EarthRangerBackends(api=api, warehouse=None)
+    with_details = _patrol_events(["e1"]).assign(event_details=[{"k": "warehouse"}])
+    assert add_details_to_patrol_events(with_details, client=client) is with_details
+    empty = pd.DataFrame(columns=PATROL_EVENT_COLUMNS)
+    assert add_details_to_patrol_events(empty, client=client) is empty
+    assert api.calls == []
+
+
+def test_fetched_patrol_event_details_flow_through_describe_and_unpack(schemas):
+    schemas({"event_type-e1": {"properties": {"k": {"title": "K", "type": "string"}}}})
+    client = EarthRangerBackends(api=_EventsApi(known={"e1"}), warehouse=None)
+    events = add_details_to_patrol_events(_patrol_events(["e1"]), client=client)
+    out = unpack_event_details(events, describe_event_details(events, client=None))
+    assert out["K"].tolist() == ["e1"] and "event_details" not in out.columns

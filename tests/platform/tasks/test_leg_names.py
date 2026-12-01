@@ -2,6 +2,7 @@ import pandas as pd
 
 from ecoscope.platform.tasks.transformation._leg_names import (
     add_leg_names_to_tracks,
+    add_patrol_subject_ids,
     add_patrol_type_display_from_legs,
 )
 
@@ -105,3 +106,32 @@ def test_display_name_copy_builds_patrol_type_when_frame_has_only_the_value_colu
             "anti_poaching",
             "unknown",
         ]
+
+
+patrols = pd.DataFrame(
+    {
+        "id": ["p1", "p2"],
+        "patrol_segments": [
+            [{"id": "s1", "leader": {"id": "u-1", "name": "eco_1"}}, {"id": "s2", "leader": None}],
+            [{"id": "s3", "leader": {"id": None, "name": None}}],
+        ],
+    }
+)
+
+
+def test_patrol_subject_ids_come_from_each_segment_leader():
+    out = add_patrol_subject_ids(tracks, patrols)
+    assert out["patrol_subject_id"].tolist() == ["u-1", "u-1", None, None]
+    assert out.index.tolist() == tracks.index.tolist() and "patrol_subject_id" not in tracks.columns
+
+
+def test_patrol_subject_ids_are_null_without_a_segment_column_or_patrols():
+    assert add_patrol_subject_ids(pd.DataFrame({"x": [1]}), patrols)["patrol_subject_id"].tolist() == [None]
+    assert add_patrol_subject_ids(tracks, pd.DataFrame())["patrol_subject_id"].isna().all()
+
+
+def test_patrol_subject_ids_read_warehouse_shaped_segments():
+    import numpy as np
+
+    warehouse = pd.DataFrame({"patrol_segments": [np.array([{"id": "s2", "leader": {"id": "u-2", "name": "x"}}])]})
+    assert add_patrol_subject_ids(tracks, warehouse)["patrol_subject_id"].tolist() == [None, None, "u-2", None]
