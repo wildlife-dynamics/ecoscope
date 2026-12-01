@@ -1,5 +1,7 @@
 import logging
+import re
 import time
+from collections import Counter
 from typing import Annotated, Any, cast
 
 import pandas as pd
@@ -20,6 +22,7 @@ from ecoscope.platform.tasks.io._incidents import _events_by_ids
 logger = logging.getLogger(__name__)
 
 _OPTION_KINDS = ("text", "category", "multi_category")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def _field_kind(field: dict) -> Kind:
@@ -79,7 +82,7 @@ def add_details_to_patrol_events(
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
     ids = list(dict.fromkeys(str(i) for i in df["id"].dropna()))
     started = time.monotonic()
-    fetched = _events_by_ids(as_backends(client).api, ids)
+    fetched = _events_by_ids(as_backends(client).api, ids, include_notes=False, include_related_events=False)
     logger.info("Fetched %d of %d patrol events by id in %.1fs", len(fetched), len(ids), time.monotonic() - started)
     by_id = fetched.drop_duplicates("id").set_index("id")
     df = df.copy()
@@ -102,6 +105,7 @@ def describe_event_details(
     described: dict[str, ColumnDescription] = {}
     merged: dict[str, list[ColumnOption]] = {}
     keys: dict[str, dict[str, str]] = {}
+    titles: dict[str, dict[str, dict[str, str]]] = {}
     for event_type in types:
         schema = _schema_or_empty(backends, event_type)
         properties = schema.get("properties") or {}
@@ -118,15 +122,21 @@ def describe_event_details(
                 described[name] = ColumnDescription(name=name, kind=kind, label=name, key=key, source="earthranger")
                 merged[name] = []
                 keys[name] = {}
+                titles[name] = {}
             elif current.kind != kind:
                 current.kind = "text"
+            options = _field_options(field)
             known = {o.value for o in merged[name]}
-            merged[name] += [o for o in _field_options(field) if o.value not in known]
+            merged[name] += [o for o in options if o.value not in known]
             keys[name][event_type] = key
+            if options:
+                titles[name][event_type] = {str(o.raw): o.value for o in options}
     for name, d in described.items():
         options = sorted(merged[name], key=lambda o: o.value.casefold())
         d.options = options or None if d.kind in _OPTION_KINDS else None
-    return [{**d.model_dump(exclude_none=True), "keys": keys[name]} for name, d in described.items()]
+    return [
+        {**d.model_dump(exclude_none=True), "keys": keys[name], "titles": titles[name]} for name, d in described.items()
+    ]
 
 
 def _all_convert(series: pd.Series, converted: pd.Series) -> bool:
@@ -137,9 +147,11 @@ def _convert(series: pd.Series, kind: str, timezone: TimezoneInfo | None) -> pd.
     if kind == "number":
         converted = pd.to_numeric(series, errors="coerce")
     elif kind == "time":
-        converted = pd.to_datetime(series, utc=True, errors="coerce")
-        if timezone is not None:
-            converted = converted.dt.tz_convert(timezone.utc_offset)
+        tz = timezone.utc_offset if timezone is not None else "UTC"
+        converted = pd.to_datetime(series, utc=True, errors="coerce", format="ISO8601").dt.tz_convert(tz)
+        dates = series.map(lambda v: isinstance(v, str) and _DATE.fullmatch(v) is not None)
+        if dates.any():  # a date-only value is that day in `tz`, not converted from UTC
+            converted[dates] = pd.to_datetime(series[dates], format="ISO8601").dt.tz_localize(tz)
     else:
         return series
     return converted if _all_convert(series, converted) else series
@@ -147,6 +159,10 @@ def _convert(series: pd.Series, kind: str, timezone: TimezoneInfo | None) -> pd.
 
 def _title(value: Any, titles: dict[str, str]) -> Any:
     return titles.get(value, value) if isinstance(value, str) else value
+
+
+def _key_for(key: str, by_type: dict[str, str], event_type: str | None) -> str | None:
+    return by_type.get(event_type) if by_type and event_type is not None else key
 
 
 @register()
@@ -164,32 +180,34 @@ def unpack_event_details(
         rows = [unwrap_legacy_choices(dict(d)) if isinstance(d, dict) else {} for d in df["event_details"]]
     else:
         rows = [{} for _ in range(len(df))]
-    event_types = df["event_type"] if "event_type" in df.columns else pd.Series(None, index=df.index)
+    types = [t if isinstance(t, str) else None for t in df.get("event_type", pd.Series(None, index=df.index))]
+    specs = [(ColumnDescription.model_validate(c), c.get("keys") or {}, c.get("titles") or {}) for c in columns]
+    claimed = {t: {_key_for(d.key or d.name, by_type, t) for d, by_type, _ in specs} for t in set(types)}
     out_columns: dict[str, pd.Series] = {}
-    described_keys: set[str] = set()
     taken = {str(c) for c in df.columns if c != "event_details"}
-    for c in columns:
-        d = ColumnDescription.model_validate(c)
-        key = d.key or d.name
-        by_type = c.get("keys")
-        described_keys.update(by_type.values() if by_type else [key])
-        series = pd.Series(
-            [r.get(by_type.get(t) if by_type else key) for r, t in zip(rows, event_types)], index=df.index, dtype=object
-        )
-        titles = {o.raw: o.value for o in d.options or [] if o.raw is not None}
-        if d.kind == "category":
-            series = series.map(lambda v: _title(v, titles))
-        elif d.kind == "multi_category":
-            series = series.map(lambda v: [_title(i, titles) for i in v] if isinstance(v, list) else v)
-        else:
+    for d, by_type, by_title in specs:
+        shared = {o.raw: o.value for o in d.options or [] if o.raw is not None}
+        values = []
+        for r, t in zip(rows, types):
+            v = r.get(_key_for(d.key or d.name, by_type, t))
+            titles = by_title.get(t, shared) if t is not None else shared
+            if d.kind == "category":
+                v = _title(v, titles)
+            elif d.kind == "multi_category" and isinstance(v, list):
+                v = [_title(i, titles) for i in v]
+            values.append(v)
+        series = pd.Series(values, index=df.index, dtype=object)
+        if d.kind not in ("category", "multi_category"):
             series = _convert(series, d.kind, timezone)
         out_columns[d.name] = series
         taken.add(d.name)
-    extra_keys = list(dict.fromkeys(k for r in rows for k in r if k not in described_keys))
+    extra_keys = dict.fromkeys(k for r, t in zip(rows, types) for k in r if k not in claimed[t] and k != "updates")
     for key in extra_keys:
         name = _unique_name(str(key), taken)
         taken.add(name)
-        out_columns[name] = pd.Series([r.get(key) for r in rows], index=df.index, dtype=object)
+        out_columns[name] = pd.Series(
+            [None if key in claimed[t] else r.get(key) for r, t in zip(rows, types)], index=df.index, dtype=object
+        )
     out = df.drop(columns="event_details", errors="ignore")
     if not out_columns:
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, out)
@@ -199,7 +217,27 @@ def unpack_event_details(
     )
 
 
-def _type_options(api: Any, method: str, raw_column: str, display_column: str) -> list[ColumnOption]:
+def _append_categories(api: Any, types: pd.DataFrame, options: list[ColumnOption]) -> None:
+    """Append " (<category>)" to display names shared by several types, as `append_category_names="duplicates"`."""
+    clashing = {value for value, n in Counter(o.value for o in options).items() if n > 1}
+    if not clashing:
+        return
+    try:
+        displays = {c["value"]: c["display"] for c in api.get_event_categories()}
+        categories = {
+            str(value): displays.get(c["value"] if isinstance(c, dict) else c)
+            for value, c in zip(types["value"], types["category"])
+        }
+    except Exception:
+        return
+    for o in options:
+        if o.value in clashing and categories.get(str(o.raw)):
+            o.value = f"{o.value} ({categories[str(o.raw)]})"
+
+
+def _type_options(
+    api: Any, method: str, raw_column: str, display_column: str, append_categories: bool = False
+) -> list[ColumnOption]:
     try:
         types = getattr(api, method)(include_inactive=True)
         options = [
@@ -207,8 +245,10 @@ def _type_options(api: Any, method: str, raw_column: str, display_column: str) -
             for _, row in types.iterrows()
             if pd.notna(row[raw_column]) and pd.notna(row[display_column])
         ]
-        unique = {o.raw: o for o in reversed(options)}
-        return sorted(unique.values(), key=lambda o: o.value.casefold())
+        unique = list({o.raw: o for o in reversed(options)}.values())
+        if append_categories:
+            _append_categories(api, types, unique)
+        return sorted(unique, key=lambda o: o.value.casefold())
     except Exception:
         return []
 
@@ -219,7 +259,7 @@ def get_type_options(client: EarthRangerSource) -> dict[str, list[dict[str, Any]
     api = as_backends(client).api
     return {
         "patrol_type": [o.model_dump() for o in _type_options(api, "get_patrol_types", "value", "display")],
-        "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", "value", "display")],
+        "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", "value", "display", True)],
     }
 
 
