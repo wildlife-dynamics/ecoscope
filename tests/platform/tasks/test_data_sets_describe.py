@@ -8,6 +8,7 @@ from ecoscope.platform.tasks.data_sets._describe import (
     describe_columns,
     describe_event_details,
     get_type_options,
+    set_event_type_display_names,
     unpack_event_details,
 )
 
@@ -619,19 +620,44 @@ def test_patrol_events_get_their_details_by_event_id_in_chunks(caplog):
     assert out.index.tolist() == df.index.tolist() and out["id"].tolist() == ids
     assert list(out.columns) == [*PATROL_EVENT_COLUMNS, "event_details", "event_category", "reported_by"]
     assert out["event_details"].iloc[0] == {"k": "e000"} and out["reported_by"].iloc[1] == {"name": "eco_1"}
-    assert pd.isna(out["event_details"].iloc[5]) and pd.isna(out["event_category"].iloc[5])
+    assert out["event_details"].iloc[5] is None and out["event_category"].iloc[5] is None
     assert "Fetched 119 of 120 patrol events" in caplog.text
     assert "event_details" not in df.columns
 
 
-def test_patrol_events_that_already_have_details_or_no_rows_are_returned_unchanged():
+def test_patrol_events_that_already_have_details_or_no_rows_are_not_fetched_but_get_reporter_columns():
     api = _EventsApi(known={"e1"})
     client = EarthRangerBackends(api=api, warehouse=None)
-    with_details = _patrol_events(["e1"]).assign(event_details=[{"k": "warehouse"}])
-    assert add_details_to_patrol_events(with_details, client=client) is with_details
-    empty = pd.DataFrame(columns=PATROL_EVENT_COLUMNS)
-    assert add_details_to_patrol_events(empty, client=client) is empty
+    with_details = _patrol_events(["e1"]).assign(event_details=[{"k": "warehouse"}], event_category=["kept"])
+    out = add_details_to_patrol_events(with_details, client=client)
+    assert out["event_details"].tolist() == [{"k": "warehouse"}] and out["event_category"].tolist() == ["kept"]
+    assert out["reported_by"].tolist() == [None] and "reported_by" not in with_details.columns
+    empty = add_details_to_patrol_events(pd.DataFrame(columns=PATROL_EVENT_COLUMNS), client=client)
+    assert empty.empty and {"event_category", "reported_by"} <= set(empty.columns)
+    skipped = pd.DataFrame()
+    assert add_details_to_patrol_events(skipped, client=client) is skipped
     assert api.calls == []
+
+
+def test_patrol_events_none_of_which_are_returned_get_null_reporter_columns_that_extract_reads():
+    from ecoscope.platform.tasks.transformation import extract_value_from_json_column
+
+    out = add_details_to_patrol_events(
+        _patrol_events(["e1", "e2"]), client=EarthRangerBackends(api=_EventsApi(known=set()), warehouse=None)
+    )
+    assert out["event_category"].tolist() == [None, None] and out["reported_by"].tolist() == [None, None]
+    named = extract_value_from_json_column(
+        out, column_name="reported_by", field_name_options=["name"], output_type="string", output_column_name="name"
+    )
+    assert named["name"].tolist() == [None, None]
+
+
+def test_patrol_events_partly_returned_have_none_not_nan_for_the_rest():
+    out = add_details_to_patrol_events(
+        _patrol_events(["e1", "e2"]), client=EarthRangerBackends(api=_EventsApi(known={"e1"}), warehouse=None)
+    )
+    assert out["reported_by"].tolist() == [{"name": "eco_1"}, None]
+    assert out["event_details"].tolist() == [{"k": "e1"}, None]
 
 
 def test_fetched_patrol_event_details_flow_through_describe_and_unpack(schemas):
@@ -768,3 +794,60 @@ def test_event_type_names_stay_plain_when_categories_cannot_be_read():
 
     out = get_type_options(EarthRangerBackends(api=Api(), warehouse=None))["event_type"]
     assert [o["value"] for o in out] == ["Fire", "Fire", "Snare"]
+
+
+TYPE_OPTIONS = {
+    "patrol_type": [],
+    "event_type": [
+        {"value": "Fire (Security)", "raw": "fire_rep", "declared": True},
+        {"value": "Snare", "raw": "snare", "declared": True},
+    ],
+}
+
+
+def test_event_type_display_names_come_from_the_type_options():
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    df = gpd.GeoDataFrame(
+        {"event_type": ["snare", "fire_rep", "orphan", None]},
+        geometry=[Point(i, 0) for i in range(4)],
+        crs="EPSG:4326",
+        index=[7, 3, 9, 1],
+    )
+    out = set_event_type_display_names(df, TYPE_OPTIONS)
+    assert out["event_type"].tolist() == ["Snare", "Fire (Security)", "orphan", None]
+    assert out["event_type__value"].tolist() == ["snare", "fire_rep", "orphan", None]
+    assert isinstance(out, gpd.GeoDataFrame) and out.crs == "EPSG:4326" and out.index.tolist() == [7, 3, 9, 1]
+    assert df["event_type"].tolist()[0] == "snare" and "event_type__value" not in df.columns
+    assert set_event_type_display_names(out, TYPE_OPTIONS)["event_type"].tolist() == out["event_type"].tolist()
+
+
+def test_event_type_display_names_leave_empty_or_typeless_frames_alone():
+    empty = pd.DataFrame(columns=["event_type"])
+    assert set_event_type_display_names(empty, TYPE_OPTIONS) is empty
+    typeless = pd.DataFrame({"x": [1]})
+    assert set_event_type_display_names(typeless, TYPE_OPTIONS) is typeless
+    assert set_event_type_display_names(pd.DataFrame({"event_type": ["snare"]}), {})["event_type"].tolist() == ["snare"]
+
+
+def test_event_type_display_names_match_the_declared_options_on_the_mock_events():
+    events = set_event_type_display_names(_mock_patrol_events(), _mock_return(get_type_options))
+    declared = {o["value"] for o in _mock_return(get_type_options)["event_type"]}
+    assert set(events["event_type"]) <= declared
+    out = {c["name"]: c for c in describe_columns(events, "patrol_events", type_options=_mock_return(get_type_options))}
+    assert all(o["declared"] for o in out["event_type"]["options"])
+
+
+def test_set_event_type_display_names_is_a_pure_task_with_wire_only_inputs():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    assert "io" not in _tags(set_event_type_display_names)
+    assert not {"df", "type_options"} & set(jsonschema_from_task_func(set_event_type_display_names)["properties"])
+
+
+def test_example_event_details_carry_keys_and_titles():
+    details = _mock_return(describe_event_details)
+    assert all(isinstance(d["keys"], dict) and isinstance(d["titles"], dict) for d in details)
+    (herd,) = [d for d in details if d["key"] == "herd_type"]
+    assert herd["titles"]["elephant_sigthing_test"] == {o["raw"]: o["value"] for o in herd["options"]}
