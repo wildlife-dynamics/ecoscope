@@ -43,11 +43,14 @@ class EcoPlotData:
             for group, data in grouped:
                 color = color_tuple_to_css(data[color_col].unique()[0])
 
-                # The least significant 'group' are our categories
-                if not self.groupby_style.get(group[-1]):
-                    self.groupby_style[group[-1]] = {"marker_color": color}
+                # The least significant 'group' are our categories. Grouping by a
+                # single column gives scalar keys, where group[-1] would be the
+                # key's last character rather than the key itself.
+                category = group[-1] if isinstance(group, tuple) else group
+                if not self.groupby_style.get(category):
+                    self.groupby_style[category] = {"marker_color": color}
                 else:
-                    self.groupby_style[group[-1]]["marker_color"] = color
+                    self.groupby_style[category]["marker_color"] = color
 
         # Plotting Defaults
         self.style["mode"] = self.style.get("mode", "lines+markers")
