@@ -362,7 +362,9 @@ def apply_processing_steps(
 
     The preview goes to `data_sets/preview/<table_id>.json` in the results folder: the
     source table first, then the table after each step, each as its row count, its
-    columns and their kinds, and its first rows. A step that
+    columns and their kinds, and its first rows. A yes/no column, and a column described
+    as a category, also lists the values present when there are at most
+    `PREVIEW_MAX_VALUES` of them; no other column does. A step that
     cannot run is recorded there with its error before the task raises, and so is one
     that is not a valid step: an unknown task, or params its task does not accept.
 
