@@ -208,7 +208,7 @@ Each entry maps a widget to a grid position:
 ```json
 [
   {
-    "i": 0,
+    "i": "0",
     "widget_id": 0,
     "x": 0,
     "y": 0,
@@ -218,7 +218,7 @@ Each entry maps a widget to a grid position:
     "static": false
   },
   {
-    "i": 1,
+    "i": "1",
     "widget_id": 1,
     "x": 5,
     "y": 0,
@@ -228,7 +228,7 @@ Each entry maps a widget to a grid position:
     "static": false
   },
   {
-    "i": 2,
+    "i": "2",
     "widget_id": 2,
     "x": 0,
     "y": 8,
@@ -238,7 +238,7 @@ Each entry maps a widget to a grid position:
     "static": false
   },
   {
-    "i": 3,
+    "i": "3",
     "widget_id": 3,
     "x": 7,
     "y": 8,
@@ -252,7 +252,7 @@ Each entry maps a widget to a grid position:
 
 | Field | Description |
 |-------|-------------|
-| `i` | Layout slot index (must be unique, typically matches array position) |
+| `i` | Layout slot id: a unique **string**, typically the array position (`"0"`, `"1"`, ...) |
 | `widget_id` | Index into the `gather_dashboard.widgets` array (0-based) |
 | `x` | Column position (0-9) |
 | `y` | Row position (grows downward) |
@@ -266,7 +266,7 @@ Each entry maps a widget to a grid position:
 The events-map-example uses a single full-width widget:
 
 ```json
-[{ "i": 0, "widget_id": 0, "x": 0, "y": 0, "w": 10, "h": 10, "minW": 5, "static": false }]
+[{ "i": "0", "widget_id": 0, "x": 0, "y": 0, "w": 10, "h": 10, "minW": 5, "static": false }]
 ```
 
 ---
