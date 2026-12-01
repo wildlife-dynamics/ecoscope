@@ -615,6 +615,7 @@ def test_patrol_events_get_their_details_by_event_id_in_chunks(caplog):
         out = add_details_to_patrol_events(df, client=EarthRangerBackends(api=api, warehouse=None))
     assert [len(c) for c, _ in api.calls] == [50, 50, 20]
     assert all(kw["include_details"] and kw["drop_null_geometry"] is False for _, kw in api.calls)
+    assert all(not kw["include_notes"] and not kw["include_related_events"] for _, kw in api.calls)
     assert out.index.tolist() == df.index.tolist() and out["id"].tolist() == ids
     assert list(out.columns) == [*PATROL_EVENT_COLUMNS, "event_details", "event_category", "reported_by"]
     assert out["event_details"].iloc[0] == {"k": "e000"} and out["reported_by"].iloc[1] == {"name": "eco_1"}
@@ -639,3 +640,131 @@ def test_fetched_patrol_event_details_flow_through_describe_and_unpack(schemas):
     events = add_details_to_patrol_events(_patrol_events(["e1"]), client=client)
     out = unpack_event_details(events, describe_event_details(events, client=None))
     assert out["K"].tolist() == ["e1"] and "event_details" not in out.columns
+
+
+def test_patrol_event_details_keep_existing_values_for_ids_not_returned_and_the_crs():
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    frame = _patrol_events(["e1", "e2"]).assign(event_category=["kept", "kept"], reported_by=[None, "old"])
+    gdf = gpd.GeoDataFrame(frame, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
+    out = add_details_to_patrol_events(gdf, client=EarthRangerBackends(api=_EventsApi(known={"e1"}), warehouse=None))
+    assert isinstance(out, gpd.GeoDataFrame) and out.crs == "EPSG:4326"
+    assert out["event_category"].tolist() == ["monitoring", "kept"]
+    assert out["reported_by"].tolist() == [{"name": "eco_1"}, "old"]
+
+
+SEX_A = {"properties": {"a_sex": {"title": "Sex", "type": "string", "enumNames": {"m": "Male", "f": "Female"}}}}
+SEX_B = {"properties": {"b_sex": {"title": "Sex", "type": "string", "enumNames": {"male": "Male", "m": "Medium"}}}}
+
+
+def test_choice_codes_are_titled_by_their_own_event_type(schemas):
+    schemas({"a": SEX_A, "b": SEX_B})
+    df = _events([["1", "a", "t", {"a_sex": "m"}], ["2", "b", "t", {"b_sex": "male"}], ["3", "b", "t", {"b_sex": "m"}]])
+    columns = describe_event_details(df, client=None)
+    (sex,) = columns
+    assert sex["titles"] == {"a": {"m": "Male", "f": "Female"}, "b": {"male": "Male", "m": "Medium"}}
+    assert [o["value"] for o in sex["options"]] == ["Female", "Male", "Medium"]
+    assert unpack_event_details(df, columns)["Sex"].tolist() == ["Male", "Male", "Medium"]
+
+
+def test_multi_choice_codes_are_titled_by_their_own_event_type(schemas):
+    def multi(key, names):
+        return {"properties": {key: {"title": "Tags", "type": "array", "items": {"enumNames": names}}}}
+
+    schemas({"a": multi("a_tags", {"m": "Male"}), "b": multi("b_tags", {"m": "Medium", "x": "X"})})
+    df = _events([["1", "a", "t", {"a_tags": ["m"]}], ["2", "b", "t", {"b_tags": ["m", "x"]}]])
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert out["Tags"].tolist() == [["Male"], ["Medium", "X"]]
+
+
+def test_date_only_fields_keep_their_day_in_a_negative_offset_timezone(schemas):
+    from ecoscope.platform.tasks.filter import TimezoneInfo
+
+    schemas({"a": _one_field({"title": "Day", "type": "string", "format": "date"})})
+    df = _events([["1", "a", "t", {"k": "2025-01-06"}]])
+    bogota = TimezoneInfo(label="Bogota", tzCode="America/Bogota", name="Bogota", utc_offset="-05:00")
+    out = unpack_event_details(df, describe_event_details(df, client=None), timezone=bogota)
+    assert str(out["Day"].iloc[0]) == "2025-01-06 00:00:00-05:00"
+
+
+def test_date_and_date_time_values_merged_in_one_column_both_convert(schemas):
+    from ecoscope.platform.tasks.filter import TimezoneInfo
+
+    schemas(
+        {
+            "a": _one_field({"title": "When", "type": "string", "format": "date"}),
+            "b": _one_field({"title": "When", "type": "string", "format": "date-time"}),
+        }
+    )
+    df = _events([["1", "a", "t", {"k": "2025-01-06"}], ["2", "b", "t", {"k": "2025-01-06T03:00:00Z"}]])
+    bogota = TimezoneInfo(label="Bogota", tzCode="America/Bogota", name="Bogota", utc_offset="-05:00")
+    out = unpack_event_details(df, describe_event_details(df, client=None), timezone=bogota)
+    assert [str(v) for v in out["When"]] == ["2025-01-06 00:00:00-05:00", "2025-01-05 22:00:00-05:00"]
+
+
+def test_updates_in_api_event_details_do_not_become_a_column():
+    unpacked = unpack_event_details(
+        _io_example("get-events-from-combined-params"), _mock_return(describe_event_details)
+    )
+    assert "updates" not in unpacked.columns and not any("updates" in str(c) for c in unpacked.columns)
+
+
+def test_a_key_claimed_only_by_another_event_type_stays_as_its_own_column(schemas):
+    schemas({"a": _one_field(_PLAIN), "b": _one_field({"title": "Other", "type": "string"})})
+    df = _events([["1", "a", "t", {"k": "x"}], ["2", "c", "t", {"k": "stale"}]])
+    out = unpack_event_details(df, describe_event_details(df, client=None))
+    assert out["K"].tolist() == ["x", None]
+    assert out["k"].tolist() == [None, "stale"]
+
+
+def test_rows_without_an_event_type_are_read_through_the_first_key(schemas):
+    schemas({"a": _one_field(_CATEGORY)})
+    columns = describe_event_details(_events([["1", "a", "t", {}]]), client=None)
+    df = _events([["1", None, "t", {"k": "x"}]])
+    assert unpack_event_details(df, columns)["K"].tolist() == ["X"]
+    no_type = df.drop(columns="event_type")
+    assert unpack_event_details(no_type, columns)["K"].tolist() == ["X"]
+
+
+def test_kind_conflict_keeps_the_options_and_leaves_cells_raw(schemas):
+    schemas({"a": _one_field(_CATEGORY), "b": _one_field({"title": "K", "type": "number"})})
+    df = _events([["1", "a", "t", {"k": "x"}], ["2", "b", "t", {"k": 3}]])
+    (column,) = describe_event_details(df, client=None)
+    assert column["kind"] == "text" and [o["raw"] for o in column["options"]] == ["x", "y"]
+    assert unpack_event_details(df, [column])["K"].tolist() == ["x", 3]
+
+
+class _ClashingTypesApi:
+    def get_patrol_types(self, include_inactive=False):
+        return pd.DataFrame({"value": [], "display": []})
+
+    def get_event_types(self, include_inactive=False):
+        return pd.DataFrame(
+            {
+                "value": ["fire_rep", "fire_v2", "snare"],
+                "display": ["Fire", "Fire", "Snare"],
+                "category": [{"value": "security"}, "monitoring", {"value": "security"}],
+            }
+        )
+
+    def get_event_categories(self):
+        return [{"value": "security", "display": "Security"}, {"value": "monitoring", "display": "Monitoring"}]
+
+
+def test_event_type_names_shared_by_several_types_get_their_category():
+    out = get_type_options(EarthRangerBackends(api=_ClashingTypesApi(), warehouse=None))["event_type"]
+    assert [(o["value"], o["raw"]) for o in out] == [
+        ("Fire (Monitoring)", "fire_v2"),
+        ("Fire (Security)", "fire_rep"),
+        ("Snare", "snare"),
+    ]
+
+
+def test_event_type_names_stay_plain_when_categories_cannot_be_read():
+    class Api(_ClashingTypesApi):
+        def get_event_categories(self):
+            raise RuntimeError("boom")
+
+    out = get_type_options(EarthRangerBackends(api=Api(), warehouse=None))["event_type"]
+    assert [o["value"] for o in out] == ["Fire", "Fire", "Snare"]

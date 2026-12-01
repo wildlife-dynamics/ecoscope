@@ -166,6 +166,7 @@ def test_text_of_only_uuids_infers_as_id():
     assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", "eco_1"])).kind == "text"
     assert infer_column("u", pd.Series([None, None], dtype=object)).kind == "text"
     assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", 3])).kind == "text"
+    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", ["x"]])).kind == "text"
 
 
 def test_category_options_from_data_are_sorted_after_the_declared_ones():
