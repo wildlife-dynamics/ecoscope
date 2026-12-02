@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ecoscope.platform.annotations import CacheableModel
-from ecoscope.platform.column_roles import GeometryType, Kind, Role
+from ecoscope.platform.column_roles import GeometryType, Kind, Role, Unit
 from ecoscope.platform.column_slots import ColumnSlot
 
 TRANSFORM_KEYWORD = "ecoscope:transform"
@@ -21,6 +21,7 @@ def column_slot(
     *,
     role: Role | None = None,
     geometry_type: GeometryType | None = None,
+    unit: Unit | None = None,
     default: str | None = None,
     optional: bool = False,
     label: str | None = None,
@@ -31,7 +32,14 @@ def column_slot(
     itself is kept in the field's schema, for `slots_of` to read back.
     """
     definition = ColumnSlot(
-        slot=slot, kind=kind, role=role, geometry_type=geometry_type, default=default, optional=optional, label=label
+        slot=slot,
+        kind=kind,
+        role=role,
+        geometry_type=geometry_type,
+        unit=unit,
+        default=default,
+        optional=optional,
+        label=label,
     )
     return Field(
         default=None,
@@ -71,10 +79,10 @@ class PatrolTracksColumns(SlotColumns):
     segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
     segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
     dist_meters: str | SkipJsonSchema[None] = column_slot(
-        "dist_meters", "number", role="distance", default="dist_meters"
+        "dist_meters", "number", role="distance", unit="m", default="dist_meters"
     )
     timespan_seconds: str | SkipJsonSchema[None] = column_slot(
-        "timespan_seconds", "number", role="duration", default="timespan_seconds"
+        "timespan_seconds", "number", role="duration", unit="s", default="timespan_seconds"
     )
 
 
@@ -119,10 +127,10 @@ class PatrolLegsColumns(SlotColumns):
     segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
     segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
     leg_active_seconds: str | SkipJsonSchema[None] = column_slot(
-        "leg_active_seconds", "number", role="duration", default="leg_active_seconds"
+        "leg_active_seconds", "number", role="duration", unit="s", default="leg_active_seconds"
     )
     patrol_elapsed_seconds: str | SkipJsonSchema[None] = column_slot(
-        "patrol_elapsed_seconds", "number", role="duration", default="patrol_elapsed_seconds"
+        "patrol_elapsed_seconds", "number", role="duration", unit="s", default="patrol_elapsed_seconds"
     )
     leg_member_days: str | SkipJsonSchema[None] = column_slot(
         "leg_member_days", "number", role="duration", default="leg_member_days"

@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
-from ecoscope.platform.column_roles import ColumnDescription, GeometryType, Kind, Role, default_label
+from ecoscope.platform.column_roles import ColumnDescription, GeometryType, Kind, Role, Unit, default_label
 
 
 class ColumnSlot(BaseModel):
@@ -11,6 +11,8 @@ class ColumnSlot(BaseModel):
     kind: Kind
     role: Role | None = None
     geometry_type: GeometryType | None = None
+    # A slot that reads a measurement in one unit; a column in another unit does not fit.
+    unit: Unit | None = None
     optional: bool = False
     default: str | None = None
     label: str | None = None
@@ -40,34 +42,53 @@ def column_fits(slot: ColumnSlot, column: ColumnDescription) -> bool:
         column.kind == slot.kind
         and (slot.role is None or slot.role == column.role)
         and (slot.geometry_type is None or slot.geometry_type == column.geometry_type)
+        and (slot.unit is None or slot.unit == column.unit)
     )
 
 
 def resolve_slots(
     slots: list[ColumnSlot], columns: list[ColumnDescription], chosen: dict[str, str]
 ) -> tuple[dict[str, str], list[SlotProblem]]:
+    """Bind each slot to a column, and report the slots that cannot be bound.
+
+    Explicit choices are claimed first, in slot order. Each other slot then takes, in
+    slot order, its default if it fits, else the only column that fits. A column is
+    bound to one slot at most. Resolved slots and problems are listed in slot order.
+    """
     by_name = {column.name: column for column in columns}
-    resolved: dict[str, str] = {}
-    problems: list[SlotProblem] = []
+    outcome: dict[str, str | SlotProblem] = {}
     used: set[str] = set()
+
+    def candidates(slot: ColumnSlot) -> list[str]:
+        return [c.name for c in columns if c.name not in used and column_fits(slot, c)]
+
     for slot in slots:
-        candidates = [c.name for c in columns if c.name not in used and column_fits(slot, c)]
         picked = chosen.get(slot.slot)
-        if picked is not None:
-            if picked not in by_name:
-                problems.append(SlotProblem(slot=slot.slot, code="column_missing", candidates=candidates))
-            elif picked not in candidates:
-                problems.append(SlotProblem(slot=slot.slot, code="column_unfit", candidates=candidates))
-            else:
-                resolved[slot.slot] = picked
-                used.add(picked)
-        elif slot.default is not None and slot.default in candidates:
-            resolved[slot.slot] = slot.default
-            used.add(slot.default)
-        elif len(candidates) == 1:
-            resolved[slot.slot] = candidates[0]
-            used.add(candidates[0])
+        if picked is None:
+            continue
+        fitting = candidates(slot)
+        if picked not in by_name:
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code="column_missing", candidates=fitting)
+        elif picked not in fitting:
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code="column_unfit", candidates=fitting)
+        else:
+            outcome[slot.slot] = picked
+            used.add(picked)
+    for slot in slots:
+        if slot.slot in outcome:
+            continue
+        fitting = candidates(slot)
+        if slot.default is not None and slot.default in fitting:
+            outcome[slot.slot] = slot.default
+        elif len(fitting) == 1:
+            outcome[slot.slot] = fitting[0]
         elif not slot.optional:
-            code = "slot_ambiguous" if candidates else "slot_unfilled"
-            problems.append(SlotProblem(slot=slot.slot, code=code, candidates=candidates))
+            code = "slot_ambiguous" if fitting else "slot_unfilled"
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code=code, candidates=fitting)
+            continue
+        else:
+            continue
+        used.add(outcome[slot.slot])  # type: ignore[arg-type]
+    resolved = {s.slot: v for s in slots if isinstance(v := outcome.get(s.slot), str)}
+    problems = [v for s in slots if isinstance(v := outcome.get(s.slot), SlotProblem)]
     return resolved, problems

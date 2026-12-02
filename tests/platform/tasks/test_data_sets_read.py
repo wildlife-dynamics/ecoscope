@@ -609,8 +609,8 @@ PATROL_TRACKS = [
     {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
     {"slot": "segment_start", "kind": "time", "default": "segment_start"},
     {"slot": "segment_end", "kind": "time", "default": "segment_end"},
-    {"slot": "dist_meters", "kind": "number", "role": "distance", "default": "dist_meters"},
-    {"slot": "timespan_seconds", "kind": "number", "role": "duration", "default": "timespan_seconds"},
+    {"slot": "dist_meters", "kind": "number", "role": "distance", "unit": "m", "default": "dist_meters"},
+    {"slot": "timespan_seconds", "kind": "number", "role": "duration", "unit": "s", "default": "timespan_seconds"},
 ]
 WIDGET_SLOTS = {
     "bar-chart table": [
@@ -638,8 +638,20 @@ WIDGET_SLOTS = {
         {"slot": "patrol_segment_id", "kind": "id", "default": "patrol_segment_id"},
         {"slot": "segment_start", "kind": "time", "default": "segment_start"},
         {"slot": "segment_end", "kind": "time", "default": "segment_end"},
-        {"slot": "leg_active_seconds", "kind": "number", "role": "duration", "default": "leg_active_seconds"},
-        {"slot": "patrol_elapsed_seconds", "kind": "number", "role": "duration", "default": "patrol_elapsed_seconds"},
+        {
+            "slot": "leg_active_seconds",
+            "kind": "number",
+            "role": "duration",
+            "unit": "s",
+            "default": "leg_active_seconds",
+        },
+        {
+            "slot": "patrol_elapsed_seconds",
+            "kind": "number",
+            "role": "duration",
+            "unit": "s",
+            "default": "patrol_elapsed_seconds",
+        },
         {"slot": "leg_member_days", "kind": "number", "role": "duration", "default": "leg_member_days"},
     ],
     "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups": [
