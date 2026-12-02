@@ -206,7 +206,9 @@ def read_patrol_trajectories_table(
     """Read a table of patrol track segments with their trajectory columns, its columns named after the slots.
 
     As `read_data_set_table`, with the slots of `PatrolTrajectoriesTable`. Errors name this input
-    `patrol_tracks`.
+    `patrol_tracks`. Use it over `read_patrol_tracks_table` when the frame goes to a task typed
+    `TrajectoryGDF`, such as `add_spatial_index`: the extra slots (`groupby_col`, `speed_kmhr`,
+    `heading`, `junk_status`) are the columns that schema requires.
 
     Args:
         data_set_roots: JSON map of data set ids to results roots.
