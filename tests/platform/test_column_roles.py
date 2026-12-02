@@ -234,6 +234,7 @@ def test_subject_tables_declare_subject_identity_columns():
         assert by_name["subject_subtype"].role == "subject_subtype"
         assert by_name["subject_subtype"].kind == "category"
         assert by_name["subject_name"].kind == "category"
+        assert by_name["subject_name"].role == "subject_name"
     traj = {c.name: c for c in BUILTIN_COLUMNS["subject_trajectories"]}
     assert (traj["dist_meters"].role, traj["dist_meters"].unit) == ("distance", "m")
     assert (traj["timespan_seconds"].role, traj["timespan_seconds"].unit) == ("duration", "s")

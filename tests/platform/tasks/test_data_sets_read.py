@@ -815,6 +815,20 @@ def test_subject_reads_refuse_patrol_tracks_for_want_of_a_subject_subtype(tmp_pa
     ]
 
 
+@pytest.mark.parametrize("with_sex", [False, True])
+def test_an_absent_subject_name_binds_nothing(tmp_path, with_sex):
+    frame = subject_trajectories(drop=("subject_name",))
+    if with_sex:
+        frame["subject_sex"] = ["female", "male"]
+    roots = subject_roots(tmp_path, {"subject_trajectories": frame})
+    df = read_subject_day_night_table(
+        data_set_roots=roots,
+        source=SubjectDayNightTable(data_set="subject_observations", table="subject_trajectories"),
+    )
+    assert list(df["is_night"]) == ["true", "false"]
+    assert "subject_name" not in df.columns
+
+
 @pytest.mark.parametrize(
     "task, model, column, label",
     [
