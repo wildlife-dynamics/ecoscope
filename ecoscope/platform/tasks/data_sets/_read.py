@@ -28,6 +28,10 @@ from ._sources import (
     PatrolTracksTable,
     PatrolTrajectoriesTable,
     SpatialFeatureGroupsTable,
+    SubjectDayNightTable,
+    SubjectNsdTable,
+    SubjectRelocationsTable,
+    SubjectTrajectoriesTable,
     slots_of,
 )
 
@@ -227,6 +231,86 @@ def read_patrol_trajectories_table(
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
     return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+
+
+@register()
+def read_subject_relocations_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[SubjectRelocationsTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of subject relocations, its columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `SubjectRelocationsTable`. Errors name this input
+    `subject_relocations`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "subject_relocations")  # type: ignore[return-value]
+
+
+@register()
+def read_subject_trajectories_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[SubjectTrajectoriesTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of subject trajectory segments, its columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `SubjectTrajectoriesTable`. Errors name this input
+    `subject_trajectories`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
+
+
+@register()
+def read_subject_day_night_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[SubjectDayNightTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of subject trajectory segments with their day/night flag, its columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `SubjectDayNightTable`. Errors name this input
+    `subject_trajectories`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
+
+
+@register()
+def read_subject_nsd_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[SubjectNsdTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of subject trajectory segments with their net squared displacement, columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `SubjectNsdTable`. Errors name this input
+    `subject_trajectories`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
 
 
 @register()
