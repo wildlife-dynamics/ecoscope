@@ -15,7 +15,7 @@ from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, describe_frame
+from ecoscope.platform.column_roles import ColumnDescription, builtin_columns, describe_frame, option_text
 from ecoscope.platform.data_sets import table_filename
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.analysis._summary import summarize_df
@@ -202,9 +202,9 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
         series = df.iloc[:, position]
         kind = kinds[position] = column_kind(series)
         column: dict[str, Any] = {"name": str(name), "type": kind}
-        if str(name) in by_name:
-            column.update({**by_name[str(name)].model_dump(exclude_none=True), "name": str(name), "type": kind})
         description = by_name.get(str(name))
+        if description is not None:
+            column.update({**description.model_dump(exclude_none=True), "name": str(name), "type": kind})
         if kind == "boolean" or (description is not None and description.kind in ("category", "multi_category")):
             present: Any = series.dropna()
             try:
@@ -212,7 +212,7 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
             except TypeError:  # list cells of a multi-category column
                 pass
             distinct = {
-                str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
+                option_text(v)
                 for cell in present
                 for v in (cell if isinstance(cell, (list, tuple, np.ndarray)) else [cell])
             }
@@ -280,7 +280,7 @@ def run_steps(
 
     declared = [ColumnDescription.model_validate(c) for c in columns]
     if len(frame.columns) == 0 and table_type is not None:
-        builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(table_type, [])]
+        builtin = builtin_columns(table_type)
         named = {c.name for c in builtin}
         described = [*builtin, *(d for d in declared if d.name not in named)]
     else:
@@ -385,7 +385,7 @@ def apply_processing_steps(
     The preview goes to `data_sets/preview/<table_id>.json` in the results folder: the
     source table first, then the table after each step, each as its row count, its
     columns and their kinds, and its first rows. A yes/no column, and a column described
-    as a category, also lists the values present when there are at most
+    as a category or multi-category, also lists the values present when there are at most
     `PREVIEW_MAX_VALUES` of them; no other column does. A step that
     cannot run is recorded there with its error before the task raises, and so is one
     that is not a valid step: an unknown task, or params its task does not accept.

@@ -90,7 +90,8 @@ def test_a_patrol_read_without_a_table_chosen_names_its_input(roots):
 def test_read_table_data_set_absent_from_roots_lists_ids(data_set_root):
     roots = json.dumps({"subjects": data_set_root, "patrols": data_set_root})
     with pytest.raises(
-        DataSetSchemaError, match=r"^patrol_legs: no data set 'events' bound; bound: patrols, subjects$"
+        DataSetSchemaError,
+        match=r"^patrol_legs: no data set 'events' in ECOSCOPE_WORKFLOWS_DATA_SETS; available: patrols, subjects$",
     ):
         read_patrol_legs_table(data_set_roots=roots, source=PatrolLegsTable(data_set="events", table="patrol_legs"))
 

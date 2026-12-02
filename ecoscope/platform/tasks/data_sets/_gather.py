@@ -9,7 +9,7 @@ from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, describe_frame
+from ecoscope.platform.column_roles import ColumnDescription, builtin_columns, describe_frame
 from ecoscope.platform.data_sets import (
     GENERIC_TABLE_TYPE,
     MANIFEST_FILENAME,
@@ -66,7 +66,7 @@ def _preview_columns(root_path: str, table_id: str, frame_has_columns: bool) -> 
 
 def _reconcile(df: pd.DataFrame, declared: list[ColumnDescription], table_type: str) -> list[ColumnDescription]:
     if not declared:
-        declared = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(table_type, [])]
+        declared = builtin_columns(table_type)
     if len(df.columns) == 0:
         return declared
     return describe_frame(df, declared)
