@@ -238,5 +238,6 @@ def test_subject_tables_declare_subject_identity_columns():
     traj = {c.name: c for c in BUILTIN_COLUMNS["subject_trajectories"]}
     assert (traj["dist_meters"].role, traj["dist_meters"].unit) == ("distance", "m")
     assert (traj["timespan_seconds"].role, traj["timespan_seconds"].unit) == ("duration", "s")
+    assert (traj["nsd"].role, traj["is_night"].role) == ("nsd", "is_night")
     assert traj["geometry"].geometry_type == "line"
     assert {c.name: c for c in BUILTIN_COLUMNS["subject_relocations"]}["geometry"].geometry_type == "point"

@@ -15,6 +15,8 @@ Role = Literal[
     "subject_id",
     "subject_subtype",
     "subject_name",
+    "nsd",
+    "is_night",
     "distance",
     "duration",
     "time_bucket",
@@ -206,7 +208,7 @@ _SUBJECT_IDENTITY = [
     _builtin("subject_name", "category", "subject_name"),
     _builtin("subject_subtype", "category", "subject_subtype"),
     _builtin("subject_sex", "category"),
-    _builtin("is_night", "category", options=_TRUE_FALSE),
+    _builtin("is_night", "category", "is_night", options=_TRUE_FALSE),
     _builtin("junk_status", "category", options=_TRUE_FALSE),
 ]
 _EVENT_COLUMNS = [
@@ -253,7 +255,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("timespan_seconds", "number", "duration", "s"),
         _builtin("speed_kmhr", "number"),
         _builtin("heading", "number"),
-        _builtin("nsd", "number", label="NSD"),
+        _builtin("nsd", "number", "nsd", label="NSD"),
         _builtin("geometry", "geometry", geometry_type="line"),
     ],
     "patrol_events": [_PATROL_ID, *_PATROL_IDENTITY, *_EVENT_COLUMNS],

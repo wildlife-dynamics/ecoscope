@@ -830,14 +830,17 @@ def test_an_absent_subject_name_binds_nothing(tmp_path, with_sex):
 
 
 @pytest.mark.parametrize(
-    "task, model, column, label",
+    "task, model, column, label, look_alike, values",
     [
-        (read_subject_day_night_table, SubjectDayNightTable, "is_night", "Is night"),
-        (read_subject_nsd_table, SubjectNsdTable, "nsd", "Nsd"),
+        (read_subject_day_night_table, SubjectDayNightTable, "is_night", "Is night", "subject_sex", ["female", "male"]),
+        (read_subject_nsd_table, SubjectNsdTable, "nsd", "Nsd", "heading", [0.0, 90.0]),
     ],
 )
-def test_subject_reads_with_an_extra_slot_need_its_column(tmp_path, task, model, column, label):
-    roots = subject_roots(tmp_path, {"subject_trajectories": subject_trajectories(drop=(column,))})
+def test_subject_reads_with_an_extra_slot_need_its_column(tmp_path, task, model, column, label, look_alike, values):
+    # A lone column of the slot's kind must not stand in for the missing one.
+    frame = subject_trajectories(drop=(column,))
+    frame[look_alike] = values
+    roots = subject_roots(tmp_path, {"subject_trajectories": frame})
     source = model(data_set="subject_observations", table="subject_trajectories")
     with pytest.raises(DataSetSchemaError, match=rf"subject_trajectories: {label} \(slot_unfilled\)"):
         task(data_set_roots=roots, source=source)

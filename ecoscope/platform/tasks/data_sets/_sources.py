@@ -148,7 +148,7 @@ class SubjectTrajectoriesTable(DataSetTable):
 
 
 class SubjectDayNightColumns(SubjectTrajectoriesColumns):
-    is_night: str | SkipJsonSchema[None] = column_slot("is_night", "category", default="is_night")
+    is_night: str | SkipJsonSchema[None] = column_slot("is_night", "category", role="is_night", default="is_night")
 
 
 class SubjectDayNightTable(DataSetTable):
@@ -156,7 +156,7 @@ class SubjectDayNightTable(DataSetTable):
 
 
 class SubjectNsdColumns(SubjectTrajectoriesColumns):
-    nsd: str | SkipJsonSchema[None] = column_slot("nsd", "number", default="nsd")
+    nsd: str | SkipJsonSchema[None] = column_slot("nsd", "number", role="nsd", default="nsd")
 
 
 class SubjectNsdTable(DataSetTable):
