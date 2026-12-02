@@ -307,3 +307,15 @@ def test_map_columns_without_a_frame_keeps_the_moved_descriptions():
 def test_without_a_frame_a_task_without_a_rule_or_a_failing_rule_leaves_the_descriptions():
     assert advance_columns([SPECIES, DIST], "some_future_task", {}, None) == [SPECIES, DIST]
     assert advance_columns([SPECIES], "summarize_df", {"summary_params": None}, None) == [SPECIES]
+
+
+def test_map_values_to_a_new_column_keeps_the_source_options():
+    out = advance_columns(
+        [SPECIES],
+        "map_values",
+        {"column_name": "Species", "value_map": {"Lion": "#f00", "Leopard": "#0f0"}, "output_column_name": "color"},
+        None,
+    )
+    assert [c.name for c in out] == ["Species", "color"]
+    assert [o.value for o in out[0].options] == [o.value for o in SPECIES.options]
+    assert [o.value for o in out[1].options] == ["#f00", "#0f0"] and out[1].kind == "category"
