@@ -208,15 +208,9 @@ def test_event_tables_declare_times_priority_and_category_ids():
         assert (cols["time"].label, cols["time"].kind) == ("Event time", "time")
         assert (cols["created_at"].label, cols["updated_at"].label) == ("Created at", "Updated at")
         assert cols["created_at"].kind == cols["updated_at"].kind == "time"
-        priority = cols["priority"]
-        assert priority.kind == "category"
-        assert [(o.value, o.raw) for o in priority.options] == [
-            ("Gray", "0"),
-            ("Green", "100"),
-            ("Amber", "200"),
-            ("Red", "300"),
-        ]
-        assert (cols["priority__value"].label, cols["priority__value"].kind) == ("Priority ID", "number")
+        assert (cols["priority"].kind, cols["priority"].options) == ("category", None)
+        assert (cols["priority_label"].label, cols["priority_label"].kind) == ("Priority label", "category")
+        assert "priority__value" not in cols
         assert (cols["event_category__value"].label, cols["event_category__value"].kind) == (
             "Event Category ID",
             "category",

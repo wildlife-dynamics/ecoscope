@@ -13,7 +13,6 @@ from ecoscope.io.earthranger_utils import unwrap_legacy_choices
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
 from ecoscope.platform.column_roles import (
     BUILTIN_COLUMNS,
-    PRIORITY_LABELS,
     ColumnDescription,
     ColumnOption,
     Kind,
@@ -105,22 +104,6 @@ def add_details_to_patrol_events(
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
 
 
-def _as_int(value: Any) -> int | None:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def _priority_label(number: Any, label: Any, current: Any) -> Any:
-    if isinstance(label, str) and label:
-        return label
-    if isinstance(current, str) and current and _as_int(current) is None:
-        return current  # already a label, from an earlier run
-    n = _as_int(number)
-    return None if n is None else PRIORITY_LABELS.get(n, str(n))
-
-
 @register()
 def set_event_display_names(
     df: Annotated[
@@ -128,13 +111,13 @@ def set_event_display_names(
     ],
     type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)],
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
-    """Name the event type, category and priority of each event, keeping what was stored in a `__value` column.
+    """Name the event type and category of each event, keeping what was stored in a `__value` column.
 
     `event_type` and `event_category` take their display names from `type_options` (as `get_type_options`
-    gives them); a value with no option keeps the value. `priority` takes `priority_label`, which is then
-    dropped, or else EarthRanger's label for the number (0 Gray, 100 Green, 200 Amber, 300 Red).
+    gives them); a value with no option keeps the value. `priority` keeps EarthRanger's number, and
+    EarthRanger's `priority_label`, where the events carry one, is left as it is.
     """
-    if df.empty or not {"event_type", "event_category", "priority"} & set(df.columns):
+    if df.empty or not {"event_type", "event_category"} & set(df.columns):
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
     df = df.copy()
     for column in ("event_type", "event_category"):
@@ -143,15 +126,6 @@ def set_event_display_names(
             if f"{column}__value" not in df.columns:
                 df[f"{column}__value"] = df[column]
             df[column] = [names.get(v, v) if isinstance(v, str) else v for v in df[f"{column}__value"]]
-    if "priority" in df.columns:
-        if "priority__value" not in df.columns:
-            df["priority__value"] = df["priority"]
-        labels = df["priority_label"] if "priority_label" in df.columns else [None] * len(df)
-        df["priority"] = [
-            _priority_label(n, label, current)
-            for n, label, current in zip(df["priority__value"], labels, df["priority"])
-        ]
-        df = df.drop(columns="priority_label", errors="ignore")
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
 
 

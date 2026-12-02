@@ -23,7 +23,6 @@ _GEOMETRY_TYPES: dict[str, GeometryType] = {
     "MultiPolygon": "polygon",
 }
 
-PRIORITY_LABELS = {0: "Gray", 100: "Green", 200: "Amber", 300: "Red"}
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
@@ -179,12 +178,8 @@ _EVENT_COLUMNS = [
     _builtin("event_type__value", "category", label="Event Type ID"),
     _builtin("event_category", "category"),
     _builtin("event_category__value", "category", label="Event Category ID"),
-    _builtin(
-        "priority",
-        "category",
-        options=[ColumnOption(value=label, raw=str(n)) for n, label in PRIORITY_LABELS.items()],
-    ),
-    _builtin("priority__value", "number", label="Priority ID"),
+    _builtin("priority", "category"),
+    _builtin("priority_label", "category", label="Priority label"),
     _builtin("state", "category"),
     _builtin("time", "time", label="Event time"),
     _builtin("created_at", "time", label="Created at"),

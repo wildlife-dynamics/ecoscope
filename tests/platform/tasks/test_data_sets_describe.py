@@ -879,28 +879,14 @@ def test_event_categories_are_named_from_the_type_options_keeping_the_value():
     assert out.index.tolist() == [5, 6, 7]
 
 
-def test_priority_takes_its_label_or_earthrangers_label_for_the_number():
-    df = pd.DataFrame(
-        {"priority": [0, 100, 200, 300, 300, 150], "priority_label": [None, None, None, None, "Urgent", None]}
-    )
-    out = set_event_display_names(df, TYPE_OPTIONS)
-    assert out["priority"].tolist() == ["Gray", "Green", "Amber", "Red", "Urgent", "150"]
-    assert out["priority__value"].tolist() == [0, 100, 200, 300, 300, 150]
-    assert "priority_label" not in out.columns
-    again = set_event_display_names(out, TYPE_OPTIONS)
-    assert again["priority"].tolist() == ["Gray", "Green", "Amber", "Red", "Urgent", "150"]
-    assert again["priority__value"].tolist() == out["priority__value"].tolist()
+def test_priority_keeps_earthrangers_number_and_label():
+    df = pd.DataFrame({"priority": [0, 300, None], "priority_label": ["Gray", "Urgent", None]})
+    out = set_event_display_names(df.assign(event_type="snare"), TYPE_OPTIONS)
+    pd.testing.assert_frame_equal(out[["priority", "priority_label"]], df)
+    assert "priority__value" not in out.columns
 
 
-def test_string_and_float_priorities_get_their_labels():
-    out = set_event_display_names(pd.DataFrame({"priority": ["100", "300", "150", "", None]}), {})
-    assert out["priority"].tolist() == ["Green", "Red", "150", None, None]
-    out = set_event_display_names(pd.DataFrame({"priority": [100.0, float("nan"), 150.0, 0.0]}), {})
-    assert out["priority"].tolist() == ["Green", None, "150", "Gray"]
-    assert out["priority__value"].tolist()[0] == 100.0 and pd.isna(out["priority__value"].iloc[1])
-
-
-def test_a_full_rerun_with_a_custom_label_changes_nothing():
+def test_a_full_rerun_changes_nothing():
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -916,14 +902,8 @@ def test_a_full_rerun_with_a_custom_label_changes_nothing():
     )
     once = set_event_display_names(df, TYPE_OPTIONS)
     twice = set_event_display_names(once, TYPE_OPTIONS)
-    assert once["priority"].tolist() == ["Urgent", "Green"]
     pd.testing.assert_frame_equal(pd.DataFrame(twice), pd.DataFrame(once))
     assert twice.crs == "EPSG:4326"
-
-
-def test_null_priority_stays_null():
-    out = set_event_display_names(pd.DataFrame({"priority": [None, 100.0]}), {})
-    assert out["priority"].tolist() == [None, "Green"]
 
 
 class _CategoriesApi(_FakeApi):
@@ -960,7 +940,7 @@ def test_mock_patrol_events_after_details_are_named_from_the_mock_type_options()
     declared = {name: {o["value"] for o in type_options[name]} for name in ("event_type", "event_category")}
     assert set(out["event_type"]) <= declared["event_type"]
     assert set(out["event_category"]) <= declared["event_category"]
-    assert set(out["priority"]) <= {"Gray", "Green", "Amber", "Red"} and "priority_label" not in out.columns
+    pd.testing.assert_series_equal(out["priority"], events["priority"])
 
 
 def test_an_invalid_date_only_value_leaves_the_column_raw():
