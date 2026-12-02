@@ -756,5 +756,122 @@
         ]
       }
     ]
+  },
+  {
+    "name": "an explicit choice is claimed before an earlier slot's default",
+    "slots": [
+      {
+        "slot": "segment_start",
+        "kind": "time",
+        "default": "segment_start"
+      },
+      {
+        "slot": "segment_end",
+        "kind": "time",
+        "default": "segment_end"
+      }
+    ],
+    "columns": [
+      {
+        "name": "segment_start",
+        "kind": "time"
+      },
+      {
+        "name": "segment_end",
+        "kind": "time"
+      }
+    ],
+    "chosen": {
+      "segment_end": "segment_start"
+    },
+    "resolved": {
+      "segment_start": "segment_end",
+      "segment_end": "segment_start"
+    },
+    "problems": []
+  },
+  {
+    "name": "a slot with a unit takes only a column in that unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m",
+        "default": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      },
+      {
+        "name": "meters",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "distance": "meters"
+    },
+    "problems": []
+  },
+  {
+    "name": "a column in another unit is unfit for a slot with a unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m"
+      }
+    ],
+    "columns": [
+      {
+        "name": "km",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      }
+    ],
+    "chosen": {
+      "distance": "km"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "distance",
+        "code": "column_unfit",
+        "candidates": []
+      }
+    ]
+  },
+  {
+    "name": "a slot without a unit takes a column in any unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "km",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "distance": "km"
+    },
+    "problems": []
   }
 ]
