@@ -841,9 +841,9 @@ def test_event_type_display_names_come_from_the_type_options():
     assert set_event_display_names(out, TYPE_OPTIONS)["event_type"].tolist() == out["event_type"].tolist()
 
 
-def test_event_display_names_leave_empty_or_unnamed_frames_alone():
-    empty = pd.DataFrame(columns=["event_type", "priority"])
-    assert set_event_display_names(empty, TYPE_OPTIONS) is empty
+def test_event_display_names_leave_frames_without_type_columns_alone():
+    bare = pd.DataFrame()
+    assert set_event_display_names(bare, TYPE_OPTIONS) is bare
     typeless = pd.DataFrame({"x": [1]})
     assert set_event_display_names(typeless, TYPE_OPTIONS) is typeless
     assert set_event_display_names(pd.DataFrame({"event_type": ["snare"]}), {})["event_type"].tolist() == ["snare"]
@@ -971,3 +971,11 @@ def test_a_boolean_detail_field_is_a_boolean_column(schemas):
     assert out["Verified"].tolist()[:2] == [True, False] and pd.isna(out["Verified"].iloc[2])
     described = describe_columns(out, table_type="patrol_events", declared=columns)
     assert next(c for c in described if c["name"] == "Verified")["kind"] == "boolean"
+
+
+def test_events_without_rows_still_gain_the_value_columns():
+    empty = pd.DataFrame({"event_type": pd.Series(dtype=object), "event_category": pd.Series(dtype=object)})
+    out = set_event_display_names(empty, TYPE_OPTIONS)
+    assert list(out.columns) == ["event_type", "event_category", "event_type__value", "event_category__value"]
+    assert len(out) == 0
+    assert set_event_display_names(pd.DataFrame(), TYPE_OPTIONS).empty

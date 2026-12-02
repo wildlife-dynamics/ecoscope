@@ -119,7 +119,9 @@ def set_event_display_names(
     gives them); a value with no option keeps the value. `priority` keeps EarthRanger's number, and
     EarthRanger's `priority_label`, where the events carry one, is left as it is.
     """
-    if df.empty or not {"event_type", "event_category"} & set(df.columns):
+    # A table with columns but no rows still gains the `__value` columns, so steps that
+    # name them run when there are no events.
+    if not {"event_type", "event_category"} & set(df.columns):
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
     df = df.copy()
     for column in ("event_type", "event_category"):
