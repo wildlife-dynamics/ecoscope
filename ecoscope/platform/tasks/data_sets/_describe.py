@@ -107,10 +107,20 @@ def add_details_to_patrol_events(
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
 
 
-def _priority_label(number: Any, label: Any) -> Any:
+def _as_int(value: Any) -> int | None:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _priority_label(number: Any, label: Any, current: Any) -> Any:
     if isinstance(label, str) and label:
         return label
-    return None if pd.isna(number) else PRIORITY_LABELS.get(number, str(number))
+    if isinstance(current, str) and current and _as_int(current) is None:
+        return current  # already a label, from an earlier run
+    n = _as_int(number)
+    return None if n is None else PRIORITY_LABELS.get(n, str(n))
 
 
 @register()
@@ -139,7 +149,10 @@ def set_event_display_names(
         if "priority__value" not in df.columns:
             df["priority__value"] = df["priority"]
         labels = df["priority_label"] if "priority_label" in df.columns else [None] * len(df)
-        df["priority"] = [_priority_label(n, label) for n, label in zip(df["priority__value"], labels)]
+        df["priority"] = [
+            _priority_label(n, label, current)
+            for n, label, current in zip(df["priority__value"], labels, df["priority"])
+        ]
         df = df.drop(columns="priority_label", errors="ignore")
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
 
