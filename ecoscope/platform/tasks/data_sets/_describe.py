@@ -11,7 +11,14 @@ from wt_task.skip import SkippedDependencyFallback
 
 from ecoscope.io.earthranger_utils import unwrap_legacy_choices
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import BUILTIN_COLUMNS, ColumnDescription, ColumnOption, Kind, describe_frame
+from ecoscope.platform.column_roles import (
+    BUILTIN_COLUMNS,
+    PRIORITY_LABELS,
+    ColumnDescription,
+    ColumnOption,
+    Kind,
+    describe_frame,
+)
 from ecoscope.platform.connections import EarthRangerSource, as_backends
 from ecoscope.platform.data_sets import get_table_type
 from ecoscope.platform.tasks.data_sets._steps import _skipped_to_empty
@@ -67,7 +74,7 @@ def _schema_or_empty(client: Any, event_type: str) -> dict:
         return {}
 
 
-_DETAIL_COLUMNS = ["event_details", "event_category", "reported_by"]
+_DETAIL_COLUMNS = ["event_details", "event_category", "reported_by", "priority_label"]
 
 
 def _with_reporter_columns(df: Any) -> Any:
@@ -100,22 +107,40 @@ def add_details_to_patrol_events(
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
 
 
+def _priority_label(number: Any, label: Any) -> Any:
+    if isinstance(label, str) and label:
+        return label
+    return None if pd.isna(number) else PRIORITY_LABELS.get(number, str(number))
+
+
 @register()
-def set_event_type_display_names(
+def set_event_display_names(
     df: Annotated[
         AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
     ],
     type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)],
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
-    """Move the event type slug to `event_type__value` and set `event_type` to its display name from
-    `type_options` (as `get_type_options` gives them); a slug with no option keeps the slug."""
-    if df.empty or "event_type" not in df.columns:
+    """Name the event type, category and priority of each event, keeping what was stored in a `__value` column.
+
+    `event_type` and `event_category` take their display names from `type_options` (as `get_type_options`
+    gives them); a value with no option keeps the value. `priority` takes `priority_label`, which is then
+    dropped, or else EarthRanger's label for the number (0 Gray, 100 Green, 200 Amber, 300 Red).
+    """
+    if df.empty or not {"event_type", "event_category", "priority"} & set(df.columns):
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
-    names = {o["raw"]: o["value"] for o in type_options.get("event_type", []) if o.get("raw") is not None}
     df = df.copy()
-    if "event_type__value" not in df.columns:
-        df["event_type__value"] = df["event_type"]
-    df["event_type"] = [names.get(s, s) if isinstance(s, str) else s for s in df["event_type__value"]]
+    for column in ("event_type", "event_category"):
+        if column in df.columns:
+            names = {o["raw"]: o["value"] for o in type_options.get(column, []) if o.get("raw") is not None}
+            if f"{column}__value" not in df.columns:
+                df[f"{column}__value"] = df[column]
+            df[column] = [names.get(v, v) if isinstance(v, str) else v for v in df[f"{column}__value"]]
+    if "priority" in df.columns:
+        if "priority__value" not in df.columns:
+            df["priority__value"] = df["priority"]
+        labels = df["priority_label"] if "priority_label" in df.columns else [None] * len(df)
+        df["priority"] = [_priority_label(n, label) for n, label in zip(df["priority__value"], labels)]
+        df = df.drop(columns="priority_label", errors="ignore")
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
 
 
@@ -249,7 +274,7 @@ def _append_categories(api: Any, types: pd.DataFrame, options: list[ColumnOption
     if not clashing:
         return
     try:
-        displays = {c["value"]: c["display"] for c in api.get_event_categories()}
+        displays = {c["value"]: c["display"] for c in api.get_event_categories(include_inactive=True)}
         categories = {
             str(value): displays.get(c["value"] if isinstance(c, dict) else c)
             for value, c in zip(types["value"], types["category"])
@@ -259,6 +284,19 @@ def _append_categories(api: Any, types: pd.DataFrame, options: list[ColumnOption
     for o in options:
         if o.value in clashing and categories.get(str(o.raw)):
             o.value = f"{o.value} ({categories[str(o.raw)]})"
+
+
+def _category_options(api: Any) -> list[ColumnOption]:
+    try:
+        categories = api.get_event_categories(include_inactive=True)
+        options = {
+            str(c["value"]): ColumnOption(value=str(c["display"]), raw=str(c["value"]))
+            for c in reversed(categories)
+            if c.get("value") is not None and c.get("display") is not None
+        }
+        return sorted(options.values(), key=lambda o: o.value.casefold())
+    except Exception:
+        return []
 
 
 def _type_options(
@@ -281,11 +319,12 @@ def _type_options(
 
 @register(tags=["io"])
 def get_type_options(client: EarthRangerSource) -> dict[str, list[dict[str, Any]]]:
-    """Read the patrol types and event types of EarthRanger as column options."""
+    """Read the patrol types, event types and event categories of EarthRanger as column options."""
     api = as_backends(client).api
     return {
         "patrol_type": [o.model_dump() for o in _type_options(api, "get_patrol_types", "value", "display")],
         "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", "value", "display", True)],
+        "event_category": [o.model_dump() for o in _category_options(api)],
     }
 
 
@@ -301,11 +340,11 @@ def describe_columns(
     """Describe every column of `df` from built-in roles, declared descriptions, then inference."""
     get_table_type(table_type)
     by_name = {d.name: d for d in BUILTIN_COLUMNS.get(table_type, [])}
-    for role in ("patrol_type", "event_type"):
-        builtin = by_name.get(role)
-        options = type_options.get(role)
-        if builtin is not None and builtin.role == role and options is not None:
-            by_name[role] = builtin.model_copy(update={"options": [ColumnOption.model_validate(o) for o in options]})
+    for name in ("patrol_type", "event_type", "event_category"):
+        builtin = by_name.get(name)
+        options = type_options.get(name)
+        if builtin is not None and options is not None:
+            by_name[name] = builtin.model_copy(update={"options": [ColumnOption.model_validate(o) for o in options]})
     for d in declared:
         description = ColumnDescription.model_validate(d)
         by_name[description.name] = description
