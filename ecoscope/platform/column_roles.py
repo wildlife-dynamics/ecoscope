@@ -215,7 +215,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("timespan_seconds", "number", "duration", "s"),
         _builtin("speed_kmhr", "number"),
         _builtin("heading", "number"),
-        _builtin("junk_status", "category", options=[ColumnOption(value="true"), ColumnOption(value="false")]),
+        _builtin("junk_status", "boolean"),
         _builtin("groupby_col", "id"),
     ],
     "patrol_events": [_PATROL_ID, *_PATROL_IDENTITY, *_EVENT_COLUMNS],
