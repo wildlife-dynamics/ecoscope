@@ -534,6 +534,9 @@ def test_the_generic_read_form_is_a_data_set_and_a_table():
 def test_the_category_value_read_form_adds_a_column_per_slot():
     schema = jsonschema_from_task_func(read_category_value_table)
     assert schema["properties"] == {"source": {"$ref": "#/$defs/CategoryValueTable", "title": ""}}
+    columns = schema["$defs"]["CategoryValueTable"]["properties"]["columns"]
+    if "$ref" in columns:  # pydantic >= 2.9 writes siblings of $ref in place of an allOf wrapper
+        columns["allOf"] = [{"$ref": columns.pop("$ref")}]
     assert schema["$defs"] == {
         "CategoryValueColumns": {
             "properties": {
