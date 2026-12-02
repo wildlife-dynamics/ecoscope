@@ -11,5 +11,9 @@
     {"value": "Injured Animal", "raw": "injured_animal_rep", "declared": true},
     {"value": "Poachers Camp", "raw": "poacher_camp_rep", "declared": true},
     {"value": "Wildlife Sighting", "raw": "wildlife_sighting_rep", "declared": true}
+  ],
+  "event_category": [
+    {"value": "Standard Reporting", "raw": "standard_reporting", "declared": true},
+    {"value": "Testing", "raw": "testing", "declared": true}
   ]
 }
