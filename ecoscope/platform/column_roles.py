@@ -115,8 +115,13 @@ def _agrees(declared: ColumnDescription, series: pd.Series) -> bool:
 
 
 def option_text(value: Any) -> str:
-    """A cell value as option text: booleans as `true`/`false`, anything else as `str()`."""
-    return str(bool(value)).lower() if isinstance(value, (bool, np.bool_)) else str(value)
+    """A cell value as option text: booleans as `true`/`false`, whole numbers without a
+    decimal point (100.0 as `100`, as `map_values` keys them), anything else as `str()`."""
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value)).lower()
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value.item() if isinstance(value, np.generic) else value)
 
 
 def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[ColumnDescription]:

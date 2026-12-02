@@ -218,3 +218,10 @@ def test_event_tables_declare_times_priority_and_category_ids():
             "Event Category ID",
             "category",
         )
+
+
+def test_whole_number_options_are_written_as_earthranger_writes_them():
+    df = pd.DataFrame({"priority": [100, None, 300.0]})
+    out = describe_frame(df, BUILTIN_COLUMNS["events"])
+    priority = next(c for c in out if c.name == "priority")
+    assert [o.value for o in priority.options] == ["100", "300"]
