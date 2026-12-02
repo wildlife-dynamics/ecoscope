@@ -82,6 +82,21 @@ class PatrolTracksTable(DataSetTable):
     columns: PatrolTracksColumns = Field(default_factory=PatrolTracksColumns, title="Columns")
 
 
+class PatrolTrajectoriesColumns(PatrolTracksColumns):
+    groupby_col: str | SkipJsonSchema[None] = column_slot("groupby_col", "id", default="groupby_col", label="Group")
+    speed_kmhr: str | SkipJsonSchema[None] = column_slot(
+        "speed_kmhr", "number", default="speed_kmhr", label="Speed (km/h)"
+    )
+    heading: str | SkipJsonSchema[None] = column_slot("heading", "number", default="heading", label="Heading")
+    junk_status: str | SkipJsonSchema[None] = column_slot(
+        "junk_status", "category", default="junk_status", label="Junk status"
+    )
+
+
+class PatrolTrajectoriesTable(DataSetTable):
+    columns: PatrolTrajectoriesColumns = Field(default_factory=PatrolTrajectoriesColumns, title="Columns")
+
+
 class PatrolEventsColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot(
         "geometry", "geometry", geometry_type="point", default="geometry"
