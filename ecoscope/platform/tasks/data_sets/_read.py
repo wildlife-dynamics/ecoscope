@@ -25,6 +25,7 @@ from ._sources import (
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
+    PatrolTrajectoriesTable,
     SpatialFeatureGroupsTable,
     slots_of,
 )
@@ -185,6 +186,26 @@ def read_patrol_tracks_table(
     """Read a table of patrol track segments, its columns named after the input's slots.
 
     As `read_data_set_table`, with the slots of `PatrolTracksTable`. Errors name this input
+    `patrol_tracks`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+
+
+@register()
+def read_patrol_trajectories_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PatrolTrajectoriesTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of patrol track segments with their trajectory columns, its columns named after the slots.
+
+    As `read_data_set_table`, with the slots of `PatrolTrajectoriesTable`. Errors name this input
     `patrol_tracks`.
 
     Args:

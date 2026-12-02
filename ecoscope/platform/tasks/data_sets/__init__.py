@@ -15,6 +15,7 @@ from ._read import (
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
+    read_patrol_trajectories_table,
     read_spatial_feature_groups_table,
 )
 from ._select import select_spatial_features_group
@@ -24,6 +25,7 @@ from ._sources import (
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
+    PatrolTrajectoriesTable,
     SpatialFeatureGroupsTable,
     slots_of,
 )
@@ -35,6 +37,7 @@ __all__ = [
     "PatrolEventsTable",
     "PatrolLegsTable",
     "PatrolTracksTable",
+    "PatrolTrajectoriesTable",
     "SpatialFeatureGroupsTable",
     "add_details_to_patrol_events",
     "apply_processing_steps",
@@ -50,6 +53,7 @@ __all__ = [
     "read_patrol_events_table",
     "read_patrol_legs_table",
     "read_patrol_tracks_table",
+    "read_patrol_trajectories_table",
     "read_spatial_feature_groups_table",
     "select_spatial_features_group",
     "set_event_display_names",
