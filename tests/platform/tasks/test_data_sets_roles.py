@@ -193,12 +193,11 @@ def test_time_bucket_options_are_in_time_order():
     assert [o.value for o in out[0].options] == ["April", "January", "March"]
 
 
-def _real_and_frameless(described, frame, raw_step):
+def _run_step(frame, raw_step):
     from ecoscope.platform.tasks.data_sets._steps import _flat, _run
 
     task, params = _parse(raw_step)
-    real = list(_flat(_run(frame, task, params)).columns)
-    return real, advance_columns(described, task, params, None)
+    return task, params, _flat(_run(frame.copy(), task, params))
 
 
 _FRAME = pd.DataFrame(
@@ -243,45 +242,38 @@ _COUNT = {"display_name": "n", "aggregator": "count", "column": "dist_meters"}
         },
     ],
 )
-def test_a_rule_without_a_frame_names_and_orders_columns_as_the_task_does(raw_step):
-    real, out = _real_and_frameless(_DESCRIBED, _FRAME.copy(), raw_step)
-    assert [c.name for c in out] == real
+def test_a_step_gives_a_table_without_rows_the_columns_it_gives_a_full_one(raw_step):
+    *_, full = _run_step(_FRAME, raw_step)
+    *_, empty = _run_step(_FRAME.iloc[0:0], raw_step)
+    assert list(empty.columns) == list(full.columns)
 
 
-def test_add_temporal_index_without_a_frame_moves_an_existing_bucket_to_the_front():
-    frame = _FRAME.assign(**{"TemporalGrouper_%Y-%m": ["x", "y", "z"]})
-    described = [*_DESCRIBED, _col("TemporalGrouper_%Y-%m", "text")]
+def test_add_temporal_index_on_a_table_without_rows_adds_buckets_without_options():
     step = {"task": "add_temporal_index", "params": {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}]}}
-    real, out = _real_and_frameless(described, frame, step)
-    assert [c.name for c in out] == real
-    assert (out[0].kind, out[0].role) == ("category", "time_bucket")
-
-
-def test_add_temporal_index_without_a_frame_adds_buckets_without_options():
-    _, params = _parse(
-        {"task": "add_temporal_index", "params": {"time_col": "time", "groupers": [{"temporal_index": "%Y-%m"}]}}
-    )
-    out = advance_columns([SPECIES], "add_temporal_index", params, None)
-    assert out[0] == ColumnDescription(
-        name="TemporalGrouper_%Y-%m", kind="category", role="time_bucket", label="TemporalGrouper %Y-%m", source="step"
+    task, params, frame = _run_step(_FRAME.iloc[0:0], step)
+    out = advance_columns(_DESCRIBED, task, params, frame)
+    assert (out[0].name, out[0].kind, out[0].role, out[0].options) == (
+        "TemporalGrouper_%Y-%m",
+        "category",
+        "time_bucket",
+        [],
     )
     assert out[1] == SPECIES
 
 
-def test_summarize_without_a_frame_keeps_group_descriptions_and_aggregate_roles():
-    _, params = _parse(
-        {
-            "task": "summarize_df",
-            "params": {
-                "groupby_cols": ["Species"],
-                "summary_params": [
-                    {"display_name": "total", "aggregator": "sum", "column": "dist_meters"},
-                    {"display_name": "kinds", "aggregator": "unique", "column": "Species"},
-                ],
-            },
-        }
-    )
-    out = advance_columns([SPECIES, DIST], "summarize_df", params, None)
+def test_summarize_on_a_table_without_rows_keeps_group_descriptions_and_aggregate_roles():
+    step = {
+        "task": "summarize_df",
+        "params": {
+            "groupby_cols": ["Species"],
+            "summary_params": [
+                {"display_name": "total", "aggregator": "sum", "column": "dist_meters"},
+                {"display_name": "kinds", "aggregator": "unique", "column": "Species"},
+            ],
+        },
+    }
+    task, params, frame = _run_step(_FRAME.iloc[0:0], step)
+    out = advance_columns(_DESCRIBED, task, params, frame)
     assert out[0] == SPECIES
     assert (out[1].name, out[1].kind, out[1].role, out[1].unit, out[1].source) == (
         "total",
@@ -293,20 +285,36 @@ def test_summarize_without_a_frame_keeps_group_descriptions_and_aggregate_roles(
     assert (out[2].name, out[2].kind) == ("kinds", "text")
 
 
-def test_map_columns_without_a_frame_keeps_the_moved_descriptions():
-    _, params = _parse(
-        {
-            "task": "map_columns",
-            "params": {"retain_columns": ["dist_meters", "Species"], "rename_columns": {"Species": "Animal"}},
-        }
-    )
-    out = advance_columns([SPECIES, DIST], "map_columns", params, None)
+def test_map_columns_on_a_table_without_rows_keeps_the_moved_descriptions():
+    step = {
+        "task": "map_columns",
+        "params": {"retain_columns": ["dist_meters", "Species"], "rename_columns": {"Species": "Animal"}},
+    }
+    task, params, frame = _run_step(_FRAME.iloc[0:0], step)
+    out = advance_columns([SPECIES, DIST], task, params, frame)
     assert [(c.name, c.key, c.role) for c in out] == [("dist_meters", None, "distance"), ("Animal", "species", None)]
 
 
-def test_without_a_frame_a_task_without_a_rule_or_a_failing_rule_leaves_the_descriptions():
-    assert advance_columns([SPECIES, DIST], "some_future_task", {}, None) == [SPECIES, DIST]
-    assert advance_columns([SPECIES], "summarize_df", {"summary_params": None}, None) == [SPECIES]
+def test_a_task_without_a_rule_or_a_failing_rule_leaves_the_descriptions_of_a_table_without_rows():
+    empty = pd.DataFrame({"Species": pd.Series(dtype=object), "dist_meters": pd.Series(dtype=float)})
+    assert advance_columns([SPECIES, DIST], "some_future_task", {}, empty) == [SPECIES, DIST]
+    assert advance_columns([SPECIES], "summarize_df", {"summary_params": None}, empty[["Species"]]) == [SPECIES]
+
+
+@pytest.mark.parametrize(
+    "missing, replacement, expected",
+    [
+        ("remove", None, ["Big cat"]),
+        ("preserve", None, ["Big cat", "Leopard"]),
+        ("replace", "Other", ["Big cat", "Other"]),
+    ],
+)
+def test_map_values_maps_the_options_as_the_task_maps_values(missing, replacement, expected):
+    params = {"column_name": "Species", "value_map": {"Lion": "Big cat"}, "missing_values": missing}
+    if replacement is not None:
+        params["replacement"] = replacement
+    out = advance_columns([SPECIES], "map_values", params, pd.DataFrame({"Species": pd.Series(dtype=object)}))
+    assert [o.value for o in out[0].options] == expected
 
 
 def test_map_values_to_a_new_column_keeps_the_source_options():
@@ -314,7 +322,7 @@ def test_map_values_to_a_new_column_keeps_the_source_options():
         [SPECIES],
         "map_values",
         {"column_name": "Species", "value_map": {"Lion": "#f00", "Leopard": "#0f0"}, "output_column_name": "color"},
-        None,
+        pd.DataFrame({"Species": pd.Series(dtype=object), "color": pd.Series(dtype=object)}),
     )
     assert [c.name for c in out] == ["Species", "color"]
     assert [o.value for o in out[0].options] == [o.value for o in SPECIES.options]
