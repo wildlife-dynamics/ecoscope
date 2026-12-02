@@ -663,3 +663,29 @@ def test_a_column_renamed_to_the_active_geometry_name_becomes_the_active_geometr
     out = _rename_to_slots(gdf, {"geometry": "g2"})
     assert set(out.columns) == {"geometry", "geometry_1"} and out.geometry.name == "geometry"
     assert out.geometry.iloc[0] == Point(1, 1)
+
+
+def _edit_manifest(root, edit):
+    path = Path(root) / "data_sets" / "manifest.json"
+    manifest = json.loads(path.read_text())
+    edit(manifest["tables"])
+    path.write_text(json.dumps(manifest))
+
+
+def test_a_table_is_validated_against_its_manifest_entry(data_set_root, roots):
+    _edit_manifest(data_set_root, lambda tables: tables["patrol_events"].update(schema_version="99"))
+    with pytest.raises(DataSetSchemaError, match="patrol_events: .*schema_version mismatch"):
+        read_patrol_events_table(
+            data_set_roots=roots, source=PatrolEventsTable(data_set="patrols", table="patrol_events")
+        )
+
+
+def test_a_bound_column_the_manifest_lists_but_the_file_lacks_fails_clearly(data_set_root, roots):
+    def add_ghost(tables):
+        ghost = {"name": "ghost_id", "kind": "id", "role": "event_id", "label": "Ghost", "source": "builtin"}
+        tables["patrol_events"]["columns"].append(ghost)
+
+    _edit_manifest(data_set_root, add_ghost)
+    source = PatrolEventsTable(data_set="patrols", table="patrol_events")
+    with pytest.raises(DataSetSchemaError, match="lacks ghost_id, which its manifest lists"):
+        read_patrol_events_table(data_set_roots=roots, source=source)
