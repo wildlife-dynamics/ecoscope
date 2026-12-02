@@ -783,31 +783,36 @@ def test_subject_relocations_read(tmp_path):
     assert {"subject_id", "subject_subtype", "fixtime", "subject_name", "geometry"} <= set(df.columns)
 
 
-def test_subject_reads_refuse_a_table_without_a_subject_subtype(tmp_path):
+def test_subject_reads_refuse_patrol_tracks_for_want_of_a_subject_subtype(tmp_path):
     from shapely.geometry import LineString
 
     frame = gpd.GeoDataFrame(
         {
-            "patrol_id": ["p1"],
+            "groupby_col": ["s1"],
             "segment_start": pd.to_datetime(["2024-01-01"], utc=True),
             "segment_end": pd.to_datetime(["2024-01-01 01:00"], utc=True),
-            "dist_meters": [1.0],
             "timespan_seconds": [1.0],
+            "dist_meters": [1.0],
+            "speed_kmhr": [1.0],
+            "heading": [0.0],
+            "junk_status": [False],
+            "patrol_id": ["p1"],
+            "patrol_serial_number": ["1"],
+            "patrol_type": ["routine"],
+            "patrol_subject_id": ["s1"],
         },
         geometry=[LineString([(0, 0), (1, 1)])],
         crs="EPSG:4326",
     )
-    gather_data_sets(
-        data_set="subject_observations",
-        tables={"patrol_tracks": {"table_type": "table", "frame": frame}},
-        root_path=str(tmp_path),
-    )
-    roots = json.dumps({"subject_observations": str(tmp_path)})
-    with pytest.raises(DataSetSchemaError, match=r"subject_trajectories: Subject subtype \(slot_unfilled\)"):
+    roots = subject_roots(tmp_path, {"patrol_tracks": frame})
+    with pytest.raises(DataSetSchemaError) as e:
         read_subject_trajectories_table(
             data_set_roots=roots,
             source=SubjectTrajectoriesTable(data_set="subject_observations", table="patrol_tracks"),
         )
+    assert str(e.value).splitlines() == [
+        "subject_trajectories: Subject subtype (slot_unfilled) in table patrol_tracks of subject_observations"
+    ]
 
 
 @pytest.mark.parametrize(
