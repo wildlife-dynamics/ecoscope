@@ -1,23 +1,26 @@
-from typing import Any, Callable
+from typing import Any, Callable, get_args
 
 import pandas as pd
 
-from ecoscope.platform.column_roles import ColumnDescription, ColumnOption, default_label, describe_frame, infer_column
+from ecoscope.platform.column_roles import (
+    ColumnDescription,
+    ColumnOption,
+    Unit,
+    default_label,
+    describe_frame,
+    infer_column,
+)
 from ecoscope.platform.indexes import TemporalGrouper
 from ecoscope.platform.tasks.transformation._mapping import map_columns
 
 _KEEPS_ROLE = {"sum", "mean", "min", "max"}
 _ROLES_WITH_UNIT = {"distance", "duration"}
-_UNITS = {"m", "km", "s", "d"}
+_UNITS = set(get_args(Unit))
 
 
 def _get(params: Any, name: str, default: Any = None) -> Any:
     value = params.get(name) if isinstance(params, dict) else getattr(params, name, None)
     return default if value is None else value
-
-
-def _unchanged(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
-    return columns
 
 
 def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
@@ -157,11 +160,9 @@ def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], fram
     return out
 
 
+# Steps that rename, remap or regroup columns. Any other step (filter_df, sort_values,
+# fill_na, convert_values_to_timezone, ...) keeps the descriptions it was given.
 _RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFrame | None], list[ColumnDescription]]] = {
-    "filter_df": _unchanged,
-    "sort_values": _unchanged,
-    "fill_na": _unchanged,
-    "convert_values_to_timezone": _unchanged,
     "map_columns": _map_columns,
     "map_values": _map_values,
     "add_temporal_index": _add_temporal_index,

@@ -100,6 +100,11 @@ def _agrees(declared: ColumnDescription, series: pd.Series) -> bool:
     return True
 
 
+def option_text(value: Any) -> str:
+    """A cell value as option text: booleans as `true`/`false`, anything else as `str()`."""
+    return str(bool(value)).lower() if isinstance(value, (bool, np.bool_)) else str(value)
+
+
 def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[ColumnDescription]:
     by_name = {d.name: d for d in declared}
     out = []
@@ -126,7 +131,7 @@ def describe_frame(df: pd.DataFrame, declared: list[ColumnDescription]) -> list[
             for v in distinct:
                 if isinstance(v, (list, dict)):
                     break
-                text = str(bool(v)).lower() if isinstance(v, (bool, np.bool_)) else str(v)
+                text = option_text(v)
                 if text not in known:
                     known.add(text)
                     found.append(text)
@@ -222,3 +227,8 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("geometry", "geometry", geometry_type="polygon"),
     ],
 }
+
+
+def builtin_columns(table_type: str | None) -> list[ColumnDescription]:
+    """Copies of the built-in column declarations of `table_type`, safe to change."""
+    return [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(table_type or "", [])]

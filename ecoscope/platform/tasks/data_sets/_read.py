@@ -88,7 +88,10 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
     if not source.data_set or not source.table:
         raise DataSetSchemaError(f"{name}: no table chosen")
     if source.data_set not in roots:
-        raise DataSetSchemaError(f"{name}: no data set {source.data_set!r} bound; bound: {', '.join(sorted(roots))}")
+        raise DataSetSchemaError(
+            f"{name}: no data set {source.data_set!r} in ECOSCOPE_WORKFLOWS_DATA_SETS; "
+            f"available: {', '.join(sorted(roots))}"
+        )
     root, table_id = roots[source.data_set], source.table
     manifest = _read_manifest(root, name)
     if table_id not in manifest.tables:
@@ -107,8 +110,8 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
     if not column_slots:
         return frame
     chosen = {slot: column for slot, column in source.model_dump()["columns"].items() if column}
-    builtin = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS.get(entry.table_type, [])]
-    resolved, problems = resolve_slots(column_slots, entry.columns or describe_frame(frame, builtin), chosen)
+    declared = entry.columns or describe_frame(frame, BUILTIN_COLUMNS.get(entry.table_type, []))
+    resolved, problems = resolve_slots(column_slots, declared, chosen)
     if problems:
         labels = {s.slot: s.label for s in column_slots}
         raise DataSetSchemaError(

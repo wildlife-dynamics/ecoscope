@@ -67,13 +67,6 @@ def _column_name(title: str, taken: set[str], used: list[str]) -> str:
     return name
 
 
-def _schema_or_empty(client: Any, event_type: str) -> dict:
-    try:
-        return _event_type_schema(client, event_type) or {}
-    except Exception:
-        return {}
-
-
 _DETAIL_COLUMNS = ["event_details", "event_category", "reported_by", "priority_label"]
 
 
@@ -89,8 +82,13 @@ def add_details_to_patrol_events(
     ],
     client: EarthRangerSource,
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
-    """Copy `event_details`, `event_category` and `reported_by` onto patrol events, fetched by event id.
-    A frame with columns always comes back with `event_category` and `reported_by`, null where unknown."""
+    """Copy `event_details`, `event_category`, `reported_by` and `priority_label` onto patrol events, fetched by id.
+
+    Patrol events from the EarthRanger API come without their details; this fetches them
+    50 ids a request. A frame that already has `event_details` (the warehouse path) is
+    returned as it is. A frame with columns always comes back with `event_category` and
+    `reported_by`, null where unknown.
+    """
     if df.empty or "event_details" in df.columns or "id" not in df.columns:
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _with_reporter_columns(df))
     ids = list(dict.fromkeys(str(i) for i in df["id"].dropna()))
@@ -162,7 +160,13 @@ def describe_event_details(
     df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)],
     client: EarthRangerSource,
 ) -> list[dict[str, Any]]:
-    """Describe one column per event detail field title of the event types in `df`, from their EarthRanger schemas."""
+    """Describe one column per event detail field title of the event types in `df`, from their EarthRanger schemas.
+
+    Fields with the same title across event types share one column; a second field with
+    the same title in one type becomes `Title (2)`. Besides its description, each entry
+    carries `keys` (event type -> field key) and `titles` (event type -> raw choice ->
+    display title), which `unpack_event_details` uses to read and title each row.
+    """
     backends = as_backends(client) if client is not None else None
     types = sorted(df["event_type"].dropna().unique().tolist()) if "event_type" in df.columns else []
     taken = {str(c) for c in df.columns if c != "event_details"}
@@ -171,7 +175,7 @@ def describe_event_details(
     keys: dict[str, dict[str, str]] = {}
     titles: dict[str, dict[str, dict[str, str]]] = {}
     for event_type in types:
-        schema = _schema_or_empty(backends, event_type)
+        schema = _event_type_schema(backends, event_type)  # {} when the schema cannot be read
         properties = schema.get("properties") or {}
         ordered = [k for k in schema.get("ordered_keys") or [] if k in properties]
         ordered += [k for k in properties if k not in ordered]
@@ -237,7 +241,11 @@ def unpack_event_details(
     columns: Annotated[list[dict[str, Any]], Field(exclude=True)],
     timezone: Annotated[TimezoneInfo | None, Field(exclude=True)] = None,
 ) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
-    """Replace `event_details` with one column per described field, its dates in `timezone` (UTC when not given)."""
+    """Replace `event_details` with one column per described field, its dates in `timezone` (UTC when not given).
+
+    Detail keys that no description claims become columns of their own, named after the
+    key (made unique against existing columns); `updates` is dropped.
+    """
     if len(df.columns) == 0:
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
     if "event_details" in df.columns:
@@ -281,13 +289,26 @@ def unpack_event_details(
     )
 
 
-def _append_categories(api: Any, types: pd.DataFrame, options: list[ColumnOption]) -> None:
+def _sorted_unique(options: list[ColumnOption]) -> list[ColumnOption]:
+    """One option per raw value (the first given wins), sorted by display value."""
+    unique = {o.raw: o for o in reversed(options)}
+    return sorted(unique.values(), key=lambda o: o.value.casefold())
+
+
+def _event_categories(api: Any) -> list[dict[str, Any]]:
+    try:
+        return list(api.get_event_categories(include_inactive=True))
+    except Exception:
+        return []
+
+
+def _append_categories(categories_read: list[dict[str, Any]], types: pd.DataFrame, options: list[ColumnOption]) -> None:
     """Append " (<category>)" to display names shared by several types, as `append_category_names="duplicates"`."""
     clashing = {value for value, n in Counter(o.value for o in options).items() if n > 1}
     if not clashing:
         return
     try:
-        displays = {c["value"]: c["display"] for c in api.get_event_categories(include_inactive=True)}
+        displays = {c["value"]: c["display"] for c in categories_read}
         categories = {
             str(value): displays.get(c["value"] if isinstance(c, dict) else c)
             for value, c in zip(types["value"], types["category"])
@@ -299,22 +320,23 @@ def _append_categories(api: Any, types: pd.DataFrame, options: list[ColumnOption
             o.value = f"{o.value} ({categories[str(o.raw)]})"
 
 
-def _category_options(api: Any) -> list[ColumnOption]:
+def _category_options(categories: list[dict[str, Any]]) -> list[ColumnOption]:
     try:
-        categories = api.get_event_categories(include_inactive=True)
-        options = {
-            str(c["value"]): ColumnOption(value=str(c["display"]), raw=str(c["value"]))
-            for c in reversed(categories)
-            if c.get("value") is not None and c.get("display") is not None
-        }
-        return sorted(options.values(), key=lambda o: o.value.casefold())
+        return _sorted_unique(
+            [
+                ColumnOption(value=str(c["display"]), raw=str(c["value"]))
+                for c in categories
+                if c.get("value") is not None and c.get("display") is not None
+            ]
+        )
     except Exception:
         return []
 
 
 def _type_options(
-    api: Any, method: str, raw_column: str, display_column: str, append_categories: bool = False
+    api: Any, method: str, raw_column: str, display_column: str, categories: list[dict[str, Any]] | None = None
 ) -> list[ColumnOption]:
+    """The types `method` lists as options; with `categories`, clashing display names get their category."""
     try:
         types = getattr(api, method)(include_inactive=True)
         options = [
@@ -323,8 +345,8 @@ def _type_options(
             if pd.notna(row[raw_column]) and pd.notna(row[display_column])
         ]
         unique = list({o.raw: o for o in reversed(options)}.values())
-        if append_categories:
-            _append_categories(api, types, unique)
+        if categories is not None:
+            _append_categories(categories, types, unique)
         return sorted(unique, key=lambda o: o.value.casefold())
     except Exception:
         return []
@@ -334,10 +356,11 @@ def _type_options(
 def get_type_options(client: EarthRangerSource) -> dict[str, list[dict[str, Any]]]:
     """Read the patrol types, event types and event categories of EarthRanger as column options."""
     api = as_backends(client).api
+    categories = _event_categories(api)
     return {
         "patrol_type": [o.model_dump() for o in _type_options(api, "get_patrol_types", "value", "display")],
-        "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", "value", "display", True)],
-        "event_category": [o.model_dump() for o in _category_options(api)],
+        "event_type": [o.model_dump() for o in _type_options(api, "get_event_types", "value", "display", categories)],
+        "event_category": [o.model_dump() for o in _category_options(categories)],
     }
 
 
@@ -346,11 +369,16 @@ def describe_columns(
     df: Annotated[
         AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
     ],
-    table_type: str,
+    table_type: Annotated[str, Field(description="The table's registered type, e.g. `patrol_events`.")],
     declared: Annotated[list[dict[str, Any]], Field(exclude=True)] = [],  # noqa: B006
     type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)] = {},  # noqa: B006
 ) -> list[dict[str, Any]]:
-    """Describe every column of `df` from built-in roles, declared descriptions, then inference."""
+    """Describe every column of `df` from built-in roles, declared descriptions, then inference.
+
+    A later source wins for a column it describes: the built-in declarations of
+    `table_type` (with `type_options` as the options of `patrol_type`, `event_type` and
+    `event_category`), then `declared`. A column none of them describes is inferred.
+    """
     get_table_type(table_type)
     by_name = {d.name: d for d in BUILTIN_COLUMNS.get(table_type, [])}
     for name in ("patrol_type", "event_type", "event_category"):
