@@ -9,6 +9,7 @@ from ecoscope.platform.column_roles import (
     describe_frame,
     infer_column,
 )
+from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
 from ecoscope.platform.data_sets import TABLE_TYPES
 
 
@@ -149,10 +150,12 @@ def test_builtin_roles_and_units():
     assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)
 
 
-def test_boolean_junk_status_keeps_its_two_declared_options():
+def test_junk_status_is_a_boolean_that_fits_its_slot():
     df = pd.DataFrame({"junk_status": [True, False, True]})
     out = describe_frame(df, BUILTIN_COLUMNS["patrol_tracks"])
-    assert [(o.value, o.declared) for o in out[0].options] == [("true", True), ("false", True)]
+    assert (out[0].kind, out[0].source, out[0].options) == ("boolean", "builtin", None)
+    slot = ColumnSlot(slot="junk_status", kind="boolean", default="junk_status")
+    assert resolve_slots([slot], out, {}) == ({"junk_status": "junk_status"}, [])
 
 
 def test_describe_frame_names_a_non_string_column():
