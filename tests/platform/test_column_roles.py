@@ -200,3 +200,24 @@ def test_type_and_subject_columns_are_declared_on_every_patrol_table():
 def test_one_subject_id_role_per_table():
     for table_type, cols in BUILTIN_COLUMNS.items():
         assert len([c for c in cols if c.role == "subject_id"]) <= 1, table_type
+
+
+def test_event_tables_declare_times_priority_and_category_ids():
+    for table_type in ("patrol_events", "events"):
+        cols = _by_name(table_type)
+        assert (cols["time"].label, cols["time"].kind) == ("Event time", "time")
+        assert (cols["created_at"].label, cols["updated_at"].label) == ("Created at", "Updated at")
+        assert cols["created_at"].kind == cols["updated_at"].kind == "time"
+        priority = cols["priority"]
+        assert priority.kind == "category"
+        assert [(o.value, o.raw) for o in priority.options] == [
+            ("Gray", "0"),
+            ("Green", "100"),
+            ("Amber", "200"),
+            ("Red", "300"),
+        ]
+        assert (cols["priority__value"].label, cols["priority__value"].kind) == ("Priority ID", "number")
+        assert (cols["event_category__value"].label, cols["event_category__value"].kind) == (
+            "Event Category ID",
+            "category",
+        )

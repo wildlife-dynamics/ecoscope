@@ -8,7 +8,7 @@ from ecoscope.platform.tasks.data_sets._describe import (
     describe_columns,
     describe_event_details,
     get_type_options,
-    set_event_type_display_names,
+    set_event_display_names,
     unpack_event_details,
 )
 
@@ -336,7 +336,7 @@ def test_type_options_are_set_on_the_matching_builtin_columns(fake_client):
 
 
 def test_type_lists_that_cannot_be_read_are_empty(failing_client):
-    assert get_type_options(failing_client) == {"patrol_type": [], "event_type": []}
+    assert get_type_options(failing_client) == {"patrol_type": [], "event_type": [], "event_category": []}
 
 
 class _HalfFailingApi(_FakeApi):
@@ -346,7 +346,11 @@ class _HalfFailingApi(_FakeApi):
 
 def test_one_type_list_failing_leaves_the_other_intact():
     out = get_type_options(EarthRangerBackends(api=_HalfFailingApi(), warehouse=None))
-    assert out == {"patrol_type": [{"value": "Foot Patrol", "raw": "foot", "declared": True}], "event_type": []}
+    assert out == {
+        "patrol_type": [{"value": "Foot Patrol", "raw": "foot", "declared": True}],
+        "event_type": [],
+        "event_category": [],
+    }
 
 
 @pytest.mark.parametrize("type_options", [{}, {"patrol_type": [], "event_type": []}])
@@ -388,9 +392,9 @@ def test_inactive_patrol_types_are_declared_options():
     assert {"value": "Old Patrol", "raw": "old", "declared": True} in get_type_options(client)["patrol_type"]
 
 
-def test_api_without_type_list_methods_gives_two_empty_lists():
+def test_api_without_type_list_methods_gives_empty_lists():
     client = EarthRangerBackends(api=object(), warehouse=None)
-    assert get_type_options(client) == {"patrol_type": [], "event_type": []}
+    assert get_type_options(client) == {"patrol_type": [], "event_type": [], "event_category": []}
 
 
 def _tags(task_func):
@@ -428,7 +432,7 @@ def test_io_tasks_have_an_example_return_of_their_return_type():
     assert details and all(ColumnDescription.model_validate(d).source == "earthranger" for d in details)
     assert any(d["kind"] == "category" and d["options"] for d in details)
     type_options = _mock_return(get_type_options)
-    assert set(type_options) == {"patrol_type", "event_type"}
+    assert set(type_options) == {"patrol_type", "event_type", "event_category"}
     assert all(ColumnOption.model_validate(o).declared for options in type_options.values() for o in options)
 
 
@@ -599,11 +603,17 @@ class _EventsApi:
     def get_events(self, event_ids, **kwargs):
         self.calls.append((list(event_ids), kwargs))
         rows = [
-            {"id": i, "event_details": {"k": i}, "event_category": "monitoring", "reported_by": {"name": "eco_1"}}
+            {
+                "id": i,
+                "event_details": {"k": i},
+                "event_category": "monitoring",
+                "reported_by": {"name": "eco_1"},
+                "priority_label": "Amber",
+            }
             for i in event_ids
             if i in self.known
         ]
-        return pd.DataFrame(rows, columns=["id", "event_details", "event_category", "reported_by"])
+        return pd.DataFrame(rows, columns=["id", "event_details", "event_category", "reported_by", "priority_label"])
 
 
 def test_patrol_events_get_their_details_by_event_id_in_chunks(caplog):
@@ -618,7 +628,14 @@ def test_patrol_events_get_their_details_by_event_id_in_chunks(caplog):
     assert all(kw["include_details"] and kw["drop_null_geometry"] is False for _, kw in api.calls)
     assert all(not kw["include_notes"] and not kw["include_related_events"] for _, kw in api.calls)
     assert out.index.tolist() == df.index.tolist() and out["id"].tolist() == ids
-    assert list(out.columns) == [*PATROL_EVENT_COLUMNS, "event_details", "event_category", "reported_by"]
+    assert list(out.columns) == [
+        *PATROL_EVENT_COLUMNS,
+        "event_details",
+        "event_category",
+        "reported_by",
+        "priority_label",
+    ]
+    assert out["priority_label"].iloc[0] == "Amber"
     assert out["event_details"].iloc[0] == {"k": "e000"} and out["reported_by"].iloc[1] == {"name": "eco_1"}
     assert out["event_details"].iloc[5] is None and out["event_category"].iloc[5] is None
     assert "Fetched 119 of 120 patrol events" in caplog.text
@@ -774,7 +791,7 @@ class _ClashingTypesApi:
             }
         )
 
-    def get_event_categories(self):
+    def get_event_categories(self, include_inactive=False):
         return [{"value": "security", "display": "Security"}, {"value": "monitoring", "display": "Monitoring"}]
 
 
@@ -789,7 +806,7 @@ def test_event_type_names_shared_by_several_types_get_their_category():
 
 def test_event_type_names_stay_plain_when_categories_cannot_be_read():
     class Api(_ClashingTypesApi):
-        def get_event_categories(self):
+        def get_event_categories(self, include_inactive=False):
             raise RuntimeError("boom")
 
     out = get_type_options(EarthRangerBackends(api=Api(), warehouse=None))["event_type"]
@@ -798,6 +815,7 @@ def test_event_type_names_stay_plain_when_categories_cannot_be_read():
 
 TYPE_OPTIONS = {
     "patrol_type": [],
+    "event_category": [{"value": "Security", "raw": "security", "declared": True}],
     "event_type": [
         {"value": "Fire (Security)", "raw": "fire_rep", "declared": True},
         {"value": "Snare", "raw": "snare", "declared": True},
@@ -815,35 +833,35 @@ def test_event_type_display_names_come_from_the_type_options():
         crs="EPSG:4326",
         index=[7, 3, 9, 1],
     )
-    out = set_event_type_display_names(df, TYPE_OPTIONS)
+    out = set_event_display_names(df, TYPE_OPTIONS)
     assert out["event_type"].tolist() == ["Snare", "Fire (Security)", "orphan", None]
     assert out["event_type__value"].tolist() == ["snare", "fire_rep", "orphan", None]
     assert isinstance(out, gpd.GeoDataFrame) and out.crs == "EPSG:4326" and out.index.tolist() == [7, 3, 9, 1]
     assert df["event_type"].tolist()[0] == "snare" and "event_type__value" not in df.columns
-    assert set_event_type_display_names(out, TYPE_OPTIONS)["event_type"].tolist() == out["event_type"].tolist()
+    assert set_event_display_names(out, TYPE_OPTIONS)["event_type"].tolist() == out["event_type"].tolist()
 
 
-def test_event_type_display_names_leave_empty_or_typeless_frames_alone():
-    empty = pd.DataFrame(columns=["event_type"])
-    assert set_event_type_display_names(empty, TYPE_OPTIONS) is empty
+def test_event_display_names_leave_empty_or_unnamed_frames_alone():
+    empty = pd.DataFrame(columns=["event_type", "priority"])
+    assert set_event_display_names(empty, TYPE_OPTIONS) is empty
     typeless = pd.DataFrame({"x": [1]})
-    assert set_event_type_display_names(typeless, TYPE_OPTIONS) is typeless
-    assert set_event_type_display_names(pd.DataFrame({"event_type": ["snare"]}), {})["event_type"].tolist() == ["snare"]
+    assert set_event_display_names(typeless, TYPE_OPTIONS) is typeless
+    assert set_event_display_names(pd.DataFrame({"event_type": ["snare"]}), {})["event_type"].tolist() == ["snare"]
 
 
 def test_event_type_display_names_match_the_declared_options_on_the_mock_events():
-    events = set_event_type_display_names(_mock_patrol_events(), _mock_return(get_type_options))
+    events = set_event_display_names(_mock_patrol_events(), _mock_return(get_type_options))
     declared = {o["value"] for o in _mock_return(get_type_options)["event_type"]}
     assert set(events["event_type"]) <= declared
     out = {c["name"]: c for c in describe_columns(events, "patrol_events", type_options=_mock_return(get_type_options))}
     assert all(o["declared"] for o in out["event_type"]["options"])
 
 
-def test_set_event_type_display_names_is_a_pure_task_with_wire_only_inputs():
+def test_set_event_display_names_is_a_pure_task_with_wire_only_inputs():
     from wt_registry.jsonschema import jsonschema_from_task_func
 
-    assert "io" not in _tags(set_event_type_display_names)
-    assert not {"df", "type_options"} & set(jsonschema_from_task_func(set_event_type_display_names)["properties"])
+    assert "io" not in _tags(set_event_display_names)
+    assert not {"df", "type_options"} & set(jsonschema_from_task_func(set_event_display_names)["properties"])
 
 
 def test_example_event_details_carry_keys_and_titles():
@@ -851,3 +869,66 @@ def test_example_event_details_carry_keys_and_titles():
     assert all(isinstance(d["keys"], dict) and isinstance(d["titles"], dict) for d in details)
     (herd,) = [d for d in details if d["key"] == "herd_type"]
     assert herd["titles"]["elephant_sigthing_test"] == {o["raw"]: o["value"] for o in herd["options"]}
+
+
+def test_event_categories_are_named_from_the_type_options_keeping_the_value():
+    df = pd.DataFrame({"event_category": ["security", "orphan", None]}, index=[5, 6, 7])
+    out = set_event_display_names(df, TYPE_OPTIONS)
+    assert out["event_category"].tolist() == ["Security", "orphan", None]
+    assert out["event_category__value"].tolist() == ["security", "orphan", None]
+    assert out.index.tolist() == [5, 6, 7]
+
+
+def test_priority_takes_its_label_or_earthrangers_label_for_the_number():
+    df = pd.DataFrame(
+        {"priority": [0, 100, 200, 300, 300, 150], "priority_label": [None, None, None, None, "Urgent", None]}
+    )
+    out = set_event_display_names(df, TYPE_OPTIONS)
+    assert out["priority"].tolist() == ["Gray", "Green", "Amber", "Red", "Urgent", "150"]
+    assert out["priority__value"].tolist() == [0, 100, 200, 300, 300, 150]
+    assert "priority_label" not in out.columns
+    again = set_event_display_names(out, TYPE_OPTIONS)
+    assert again["priority"].tolist()[:4] == ["Gray", "Green", "Amber", "Red"]
+    assert again["priority__value"].tolist() == out["priority__value"].tolist()
+
+
+def test_null_priority_stays_null():
+    out = set_event_display_names(pd.DataFrame({"priority": [None, 100.0]}), {})
+    assert out["priority"].tolist() == [None, "Green"]
+
+
+class _CategoriesApi(_FakeApi):
+    def get_event_categories(self, include_inactive=False):
+        categories = [{"value": "security", "display": "Security"}, {"value": "admin", "display": "admin tasks"}]
+        return categories + ([{"value": "old", "display": "Old"}] if include_inactive else [])
+
+
+def test_event_category_options_hold_display_names_sorted_with_inactive_ones():
+    out = get_type_options(EarthRangerBackends(api=_CategoriesApi(), warehouse=None))["event_category"]
+    assert out == [
+        {"value": "admin tasks", "raw": "admin", "declared": True},
+        {"value": "Old", "raw": "old", "declared": True},
+        {"value": "Security", "raw": "security", "declared": True},
+    ]
+
+
+def test_event_category_options_are_set_on_the_builtin_column():
+    type_options = get_type_options(EarthRangerBackends(api=_CategoriesApi(), warehouse=None))
+    df = set_event_display_names(pd.DataFrame({"event_category": ["security"]}), type_options)
+    out = {c["name"]: c for c in describe_columns(df, table_type="events", type_options=type_options)}
+    assert [(o["value"], o["declared"]) for o in out["event_category"]["options"]] == [
+        ("admin tasks", True),
+        ("Old", True),
+        ("Security", True),
+    ]
+    assert out["event_category__value"]["label"] == "Event Category ID"
+
+
+def test_mock_patrol_events_after_details_are_named_from_the_mock_type_options():
+    events = _mock_return(add_details_to_patrol_events)
+    type_options = _mock_return(get_type_options)
+    out = set_event_display_names(events, type_options)
+    declared = {name: {o["value"] for o in type_options[name]} for name in ("event_type", "event_category")}
+    assert set(out["event_type"]) <= declared["event_type"]
+    assert set(out["event_category"]) <= declared["event_category"]
+    assert set(out["priority"]) <= {"Gray", "Green", "Amber", "Red"} and "priority_label" not in out.columns
