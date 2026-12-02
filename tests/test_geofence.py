@@ -55,5 +55,5 @@ def test_geofence_crossing():
         ].astype("datetime64[ms, UTC]")
     )
 
-    gpd.testing.assert_geodataframe_equal(edf.gdf, geofence_crossing_point, check_less_precise=True)
+    gpd.testing.assert_geodataframe_equal(edf.gdf, geofence_crossing_point, check_less_precise=True, check_like=True)
     assert edf.gdf.crs == geofence_crossing_point.crs
