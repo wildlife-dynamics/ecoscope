@@ -70,6 +70,7 @@ class LineStyle(BaseModel):
     color: Annotated[str | SkipJsonSchema[None], AdvancedField(default=None)] = None
     dash: Annotated[str | SkipJsonSchema[None], AdvancedField(default=None)] = None
     shape: Annotated[str | SkipJsonSchema[None], AdvancedField(default=None)] = None
+    width: Annotated[float | SkipJsonSchema[None], AdvancedField(default=None, ge=0)] = None
 
 
 class AxisStyle(BaseModel):

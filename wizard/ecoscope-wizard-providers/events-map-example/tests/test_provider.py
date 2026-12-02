@@ -195,7 +195,7 @@ class TestLayoutRendering:
         assert len(layout) == 1
 
         widget = layout[0]
-        assert widget["i"] == 0
+        assert widget["i"] == "0"
         assert widget["x"] == 0
         assert widget["y"] == 0
         assert widget["w"] == 10
