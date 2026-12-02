@@ -16,6 +16,7 @@ from ecoscope.platform.data_sets import (
     DataSetSchemaError,
     read_table,
     table_to_frame,
+    validate_table,
 )
 from ecoscope.platform.serde import _get_path
 
@@ -107,6 +108,7 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
     entry = manifest.tables[table_id]
     try:
         table = read_table(root, entry.path)
+        validate_table(table, entry.table_type, entry.schema_version)
     except DataSetSchemaError as e:
         raise DataSetSchemaError(f"{name}: {e}") from e
     frame = table_to_frame(table, GENERIC_TABLE_TYPE)
@@ -123,6 +125,13 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
             "\n".join(
                 f"{name}: {labels[p.slot]} ({p.code}) in table {table_id} of {manifest.data_set}" for p in problems
             )
+        )
+    # Slots are resolved against the manifest; a column it names that the file lacks
+    # fails here, not as a KeyError in a later task.
+    absent = sorted({column for column in resolved.values() if column not in frame.columns})
+    if absent:
+        raise DataSetSchemaError(
+            f"{name}: table {table_id} of {manifest.data_set} lacks {', '.join(absent)}, which its manifest lists"
         )
     return _rename_to_slots(frame, resolved)
 
