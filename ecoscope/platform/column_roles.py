@@ -14,6 +14,7 @@ Role = Literal[
     "patrol_type",
     "subject_id",
     "subject_subtype",
+    "subject_name",
     "distance",
     "duration",
     "time_bucket",
@@ -202,7 +203,7 @@ _SEGMENT_TIMES = [_builtin("segment_start", "time"), _builtin("segment_end", "ti
 _TRUE_FALSE = [ColumnOption(value="true"), ColumnOption(value="false")]
 _SUBJECT_IDENTITY = [
     _builtin("groupby_col", "id", "subject_id", label="Subject ID"),
-    _builtin("subject_name", "category"),
+    _builtin("subject_name", "category", "subject_name"),
     _builtin("subject_subtype", "category", "subject_subtype"),
     _builtin("subject_sex", "category"),
     _builtin("is_night", "category", options=_TRUE_FALSE),

@@ -115,7 +115,7 @@ class SubjectRelocationsColumns(SlotColumns):
     )
     fixtime: str | SkipJsonSchema[None] = column_slot("fixtime", "time", default="fixtime")
     subject_name: str | SkipJsonSchema[None] = column_slot(
-        "subject_name", "category", default="subject_name", optional=True
+        "subject_name", "category", role="subject_name", default="subject_name", optional=True
     )
 
 
@@ -139,7 +139,7 @@ class SubjectTrajectoriesColumns(SlotColumns):
     )
     speed_kmhr: str | SkipJsonSchema[None] = column_slot("speed_kmhr", "number", default="speed_kmhr")
     subject_name: str | SkipJsonSchema[None] = column_slot(
-        "subject_name", "category", default="subject_name", optional=True
+        "subject_name", "category", role="subject_name", default="subject_name", optional=True
     )
 
 
