@@ -225,3 +225,17 @@ def test_whole_number_options_are_written_as_earthranger_writes_them():
     out = describe_frame(df, BUILTIN_COLUMNS["events"])
     priority = next(c for c in out if c.name == "priority")
     assert [o.value for o in priority.options] == ["100", "300"]
+
+
+def test_subject_tables_declare_subject_identity_columns():
+    for table_type in ("subject_relocations", "subject_trajectories"):
+        by_name = {c.name: c for c in BUILTIN_COLUMNS[table_type]}
+        assert by_name["groupby_col"].role == "subject_id"
+        assert by_name["subject_subtype"].role == "subject_subtype"
+        assert by_name["subject_subtype"].kind == "category"
+        assert by_name["subject_name"].kind == "category"
+    traj = {c.name: c for c in BUILTIN_COLUMNS["subject_trajectories"]}
+    assert (traj["dist_meters"].role, traj["dist_meters"].unit) == ("distance", "m")
+    assert (traj["timespan_seconds"].role, traj["timespan_seconds"].unit) == ("duration", "s")
+    assert traj["geometry"].geometry_type == "line"
+    assert {c.name: c for c in BUILTIN_COLUMNS["subject_relocations"]}["geometry"].geometry_type == "point"

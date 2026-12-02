@@ -181,6 +181,30 @@ TABLE_TYPES: dict[str, TableType] = {
             spatial=True,
         ),
         _table_type("events", _EVENT_FIELDS, spatial=True),
+        _table_type(
+            "subject_relocations",
+            [
+                ("groupby_col", _STR),
+                ("fixtime", _TS),
+                ("subject_subtype", _STR),
+                ("geometry", _geometry()),
+            ],
+            spatial=True,
+        ),
+        _table_type(
+            "subject_trajectories",
+            [
+                ("groupby_col", _STR),
+                ("segment_start", _TS),
+                ("segment_end", _TS),
+                ("timespan_seconds", _F64),
+                ("dist_meters", _F64),
+                ("speed_kmhr", _F64),
+                ("subject_subtype", _STR),
+                ("geometry", _geometry()),
+            ],
+            spatial=True,
+        ),
     ]
 }
 
