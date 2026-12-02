@@ -4,6 +4,9 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point
 
+from ecoscope.platform.indexes import Month, TemporalGrouper
+from ecoscope.platform.tasks.groupby import split_groups
+from ecoscope.platform.tasks.transformation import add_temporal_index
 from ecoscope.platform.tasks.transformation._filter import (
     ComparisonOperator,
     filter_df,
@@ -145,3 +148,73 @@ def test_filter_compares_numbers_held_as_objects_as_numbers(column):
     assert filter_df(frame, "a", ComparisonOperator.LT, "9")["n"].tolist() == [0, 1]
     assert filter_df(frame, "a", ComparisonOperator.EQUAL, "1")["n"].tolist() == [0]
     assert filter_df(frame, "a", ComparisonOperator.IS_NONE_OF, values=["1", "2"])["n"].tolist() == [2, 3]
+
+
+def test_filter_reset_index_renumbers_without_keeping_the_old_index():
+    frame = pd.DataFrame({"a": [1, 2, 3, 4]}, index=[10, 11, 12, 13])
+    result = filter_df(frame, "a", ComparisonOperator.GE, "3", reset_index=True)
+    assert result.index.tolist() == [0, 1]
+    assert result.columns.tolist() == ["a"]
+    # Filtering again keeps working: before, each reset added a column ("index",
+    # then "level_0") and the third one raised.
+    for _ in range(3):
+        result = filter_df(result, "a", ComparisonOperator.GE, "3", reset_index=True)
+    assert result.columns.tolist() == ["a"]
+
+
+def test_filter_reset_index_keeps_a_temporal_index_for_split_groups():
+    # add_temporal_index moves the month into a named index level; resetting must keep it
+    # (as a column) so split_groups can still group by it.
+    frame = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(["2022-01-01", "2022-01-02", "2022-02-01", "2022-02-02"]),
+            "value": [1, 2, 3, 4],
+        }
+    )
+    groupers = [TemporalGrouper(temporal_index=Month())]
+    month = groupers[0].index_name
+    indexed = add_temporal_index(frame, time_col="timestamp", groupers=groupers)
+
+    result = filter_df(indexed, "value", ComparisonOperator.GE, "2", reset_index=True)
+
+    assert result.index.tolist() == [0, 1, 2]
+    assert result.columns.tolist() == [month, "timestamp", "value"]
+    groups = dict(split_groups(result, groupers=groupers))
+    assert {key: part["value"].tolist() for key, part in groups.items()} == {
+        ((month, "=", "January"),): [2],
+        ((month, "=", "February"),): [3, 4],
+    }
+
+
+def test_filter_reset_index_keeps_named_levels_and_drops_unnamed_ones():
+    index = pd.MultiIndex.from_tuples([(10, "a"), (11, "b"), (12, "c")], names=[None, "site"])
+    frame = pd.DataFrame({"v": [1, 2, 3]}, index=index)
+    result = filter_df(frame, "v", ComparisonOperator.GE, "2", reset_index=True)
+    assert result.index.tolist() == [0, 1]
+    assert result.columns.tolist() == ["site", "v"]
+    assert result["site"].tolist() == ["b", "c"]
+
+
+def test_filter_without_reset_index_keeps_the_old_index():
+    frame = pd.DataFrame({"a": [1, 2, 3, 4]}, index=[10, 11, 12, 13])
+    assert filter_df(frame, "a", ComparisonOperator.GE, "3").index.tolist() == [12, 13]
+
+
+@pytest.mark.parametrize(
+    "column, op, value, values, kept",
+    [
+        ("dist_meters", "gt", 30, None, [0, 1]),
+        ("dist_meters", "ge", 30.0, None, [0, 1, 2]),
+        ("is_collected", "equal", True, None, [0, 2, 4]),
+        ("dist_meters", "is_any_of", "", [5, 100], [0, 4]),
+        ("is_collected", "is_any_of", "", [False], [1, 3]),
+    ],
+)
+def test_filter_operands_given_as_numbers_or_booleans(events, column, op, value, values, kept):
+    result = filter_df(events, column, ComparisonOperator(op), value, values=values)
+    assert result.index.tolist() == kept
+
+
+def test_filter_boolean_operand_is_not_a_number(events):
+    with pytest.raises(ValueError, match="cannot compare value True with number column 'dist_meters'"):
+        filter_df(events, "dist_meters", ComparisonOperator.EQUAL, True)
