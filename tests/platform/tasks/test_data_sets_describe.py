@@ -961,3 +961,12 @@ def test_mock_patrol_events_after_details_are_named_from_the_mock_type_options()
     assert set(out["event_type"]) <= declared["event_type"]
     assert set(out["event_category"]) <= declared["event_category"]
     assert set(out["priority"]) <= {"Gray", "Green", "Amber", "Red"} and "priority_label" not in out.columns
+
+
+def test_an_invalid_date_only_value_leaves_the_column_raw():
+    columns = [{"name": "Seen", "kind": "time", "label": "Seen", "key": "d", "source": "earthranger"}]
+    df = pd.DataFrame(
+        {"event_type": ["sighting", "sighting"], "event_details": [{"d": "2024-02-30"}, {"d": "2024-02-01"}]}
+    )
+    out = unpack_event_details(df, columns)
+    assert out["Seen"].tolist() == ["2024-02-30", "2024-02-01"]

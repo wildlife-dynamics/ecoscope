@@ -73,7 +73,12 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
     geometry = df.geometry.name if isinstance(df, gpd.GeoDataFrame) else None
     df = df.rename(columns=renames)
     if geometry is not None:
-        df = df.set_geometry(renames.get(geometry, geometry))  # type: ignore[operator]
+        # A column bound to a slot named like the active geometry becomes the active geometry;
+        # otherwise the active geometry follows its own rename.
+        took_name = (
+            geometry in renames and geometry in df.columns and isinstance(df[geometry].dtype, gpd.array.GeometryDtype)
+        )
+        df = df.set_geometry(geometry if took_name else renames.get(geometry, geometry))  # type: ignore[operator]
     return df
 
 

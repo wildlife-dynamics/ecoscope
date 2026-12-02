@@ -649,3 +649,14 @@ WIDGET_SLOTS = {
 )
 def test_slots_of_a_model_are_those_of_the_widget_steps_it_replaces(model, widget_step):
     assert slots_of(model) == [ColumnSlot.model_validate(s) for s in WIDGET_SLOTS[widget_step]]
+
+
+def test_a_column_renamed_to_the_active_geometry_name_becomes_the_active_geometry():
+    from shapely.geometry import Point
+
+    from ecoscope.platform.tasks.data_sets._read import _rename_to_slots
+
+    gdf = gpd.GeoDataFrame({"g2": gpd.GeoSeries([Point(1, 1)])}, geometry=[Point(0, 0)], crs="EPSG:4326")
+    out = _rename_to_slots(gdf, {"geometry": "g2"})
+    assert set(out.columns) == {"geometry", "geometry_1"} and out.geometry.name == "geometry"
+    assert out.geometry.iloc[0] == Point(1, 1)

@@ -54,8 +54,11 @@ def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame:
     value_map = _get(params, "value_map", {})
     missing = _get(params, "missing_values", "remove")
     replacement = _get(params, "replacement")
+    output = _get(params, "output_column_name")
     out = []
     for column in columns:
+        if output and column.name == output and output != name:
+            continue  # replaced by the mapped copy of `name` below
         if column.name != name or column.kind != "category" or column.options is None:
             out.append(column)
             continue
@@ -75,7 +78,11 @@ def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame:
             seen.add(value)
             raw = option.raw if value == option.value else None
             options.append(option.model_copy(update={"value": value, "raw": raw}))
-        out.append(column.model_copy(update={"options": options}))
+        if output and output != name:  # the mapped values go to a new column; `name` keeps its own
+            out.append(column)
+            out.append(column.model_copy(update={"name": output, "label": default_label(output), "options": options}))
+        else:
+            out.append(column.model_copy(update={"options": options}))
     return out
 
 

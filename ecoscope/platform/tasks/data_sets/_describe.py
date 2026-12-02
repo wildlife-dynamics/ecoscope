@@ -219,7 +219,9 @@ def _convert(series: pd.Series, kind: str, timezone: TimezoneInfo | None) -> pd.
         converted = pd.to_datetime(series, utc=True, errors="coerce", format="ISO8601").dt.tz_convert(tz)
         dates = series.map(lambda v: isinstance(v, str) and _DATE.fullmatch(v) is not None)
         if dates.any():  # a date-only value is that day in `tz`, not converted from UTC
-            converted = converted.where(~dates, pd.to_datetime(series[dates], format="ISO8601").dt.tz_localize(tz))
+            converted = converted.where(
+                ~dates, pd.to_datetime(series[dates], errors="coerce", format="ISO8601").dt.tz_localize(tz)
+            )
     else:
         return series
     return converted if _all_convert(series, converted) else series
