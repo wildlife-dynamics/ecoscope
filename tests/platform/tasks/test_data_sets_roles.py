@@ -327,3 +327,16 @@ def test_map_values_to_a_new_column_keeps_the_source_options():
     assert [c.name for c in out] == ["Species", "color"]
     assert [o.value for o in out[0].options] == [o.value for o in SPECIES.options]
     assert [o.value for o in out[1].options] == ["#f00", "#0f0"] and out[1].kind == "category"
+
+
+def test_map_values_on_a_numeric_category_maps_its_options_as_the_data(caplog):
+    from ecoscope.platform.column_roles import describe_frame
+    from ecoscope.platform.tasks.transformation._mapping import map_values
+
+    df = pd.DataFrame({"priority": [100, None, 300.0]})
+    before = describe_frame(df, [_col("priority", "category")])
+    params = {"column_name": "priority", "value_map": {"100": "High"}, "missing_values": "preserve"}
+    after = map_values(df=df, **params)
+    out = advance_columns(before, "map_values", params, after)
+    # 100 is mapped and 300 kept, both as the text the data and EarthRanger give.
+    assert [o.value for o in out[0].options] == ["High", "300"]
