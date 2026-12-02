@@ -15,7 +15,6 @@ from ecoscope.platform.tasks.data_sets import (
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
-    PatrolTrajectoriesTable,
     SpatialFeatureGroupsTable,
     gather_data_sets,
     read_category_value_table,
@@ -24,7 +23,6 @@ from ecoscope.platform.tasks.data_sets import (
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
-    read_patrol_trajectories_table,
     read_spatial_feature_groups_table,
     slots_of,
 )
@@ -576,7 +574,6 @@ def test_the_category_value_read_form_adds_a_column_per_slot():
         (read_data_set_table, DataSetTable),
         (read_category_value_table, CategoryValueTable),
         (read_patrol_tracks_table, PatrolTracksTable),
-        (read_patrol_trajectories_table, PatrolTrajectoriesTable),
         (read_patrol_events_table, PatrolEventsTable),
         (read_patrol_legs_table, PatrolLegsTable),
         (read_spatial_feature_groups_table, SpatialFeatureGroupsTable),
@@ -607,14 +604,7 @@ WIDGET_SLOTS = {
         {"slot": "value", "kind": "number", "label": "Value"},
     ],
     "generic-table table": [],
-    "patrol-encounter-rate-map patrol_tracks": PATROL_TRACKS,
-    "patrol-effort-table and patrol-encounter-rate-stats patrol_tracks": PATROL_TRACKS
-    + [
-        {"slot": "groupby_col", "kind": "id", "default": "groupby_col", "label": "Group"},
-        {"slot": "speed_kmhr", "kind": "number", "default": "speed_kmhr", "label": "Speed (km/h)"},
-        {"slot": "heading", "kind": "number", "default": "heading", "label": "Heading"},
-        {"slot": "junk_status", "kind": "category", "default": "junk_status", "label": "Junk status"},
-    ],
+    "patrol-encounter-rate-map, patrol-effort-table and patrol-encounter-rate-stats patrol_tracks": PATROL_TRACKS,
     "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events": [
         {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},
         {"slot": "id", "kind": "id", "role": "event_id", "default": "id"},
@@ -643,8 +633,10 @@ WIDGET_SLOTS = {
     [
         (CategoryValueTable, "bar-chart table"),
         (DataSetTable, "generic-table table"),
-        (PatrolTracksTable, "patrol-encounter-rate-map patrol_tracks"),
-        (PatrolTrajectoriesTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_tracks"),
+        (
+            PatrolTracksTable,
+            "patrol-encounter-rate-map, patrol-effort-table and patrol-encounter-rate-stats patrol_tracks",
+        ),
         (PatrolEventsTable, "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events"),
         (PatrolLegsTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_legs"),
         (SpatialFeatureGroupsTable, "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups"),
