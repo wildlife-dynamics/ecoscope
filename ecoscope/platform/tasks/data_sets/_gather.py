@@ -135,7 +135,8 @@ def gather_data_sets(
     converted = {}
     written_as = {}
     for table_id, entry in tables.items():
-        table_type, df = entry["table_type"], entry["frame"]
+        table_type = entry["table_type"]
+        df: pd.DataFrame = entry["frame"]
         written_as[table_id] = table_type
         if len(df.columns) == 0:
             # A skipped table is written with every column its type declares, as
