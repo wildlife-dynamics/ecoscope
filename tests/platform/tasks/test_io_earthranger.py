@@ -41,6 +41,7 @@ from ecoscope.platform.tasks.io import (
     get_spatial_features_group,
     get_subjectgroup_observations,
     process_events_details,
+    process_patrol_segments_details,
     set_event_details_params,
     set_patrols_and_patrol_events_params,
     unpack_events_from_patrols_df,
@@ -2356,6 +2357,37 @@ def test_fetch_v2_schema_ref_not_found():
     assert result["properties"]["broken_field"]["title"] == "Broken"
 
 
+def test_fetch_v2_schema_inline_choices_and_empty_placeholder():
+    """Inline oneOf choices resolve without a fetch; non-choice entries (the `[false]` EarthRanger
+    serves for an empty choice list, here both inline and behind a $ref) are skipped."""
+    mock_client = MockV2Client(
+        get_responses={
+            "activity/eventtypes/test_type/schema": {
+                "json": {
+                    "properties": {
+                        "size": {"title": "Size", "anyOf": [{"oneOf": [{"const": "s", "title": "Small"}, False]}]},
+                        "empty": {"title": "Empty", "anyOf": [{"title": "Empty schema", "oneOf": [False]}]},
+                        "tags": {
+                            "title": "Tags",
+                            "items": {"anyOf": [{"$ref": "/api/v2.0/schemas/choices.json?field=t"}]},
+                        },
+                    }
+                }
+            },
+            "schemas/choices.json?field=t": {"oneOf": [False]},
+        }
+    )
+    result = _fetch_v2_schema(_source(mock_client), "test_type")
+
+    assert result["properties"]["size"]["enumNames"] == {"s": "Small"}
+    assert "enumNames" not in result["properties"]["empty"]
+    assert "enumNames" not in result["properties"]["tags"]["items"]
+    assert [url for url, _ in mock_client.calls] == [
+        "activity/eventtypes/test_type/schema",
+        "schemas/choices.json?field=t",
+    ]
+
+
 def test_process_events_details_example_return_parquet():
     """Validate the cached example-return.parquet is loadable and has expected structure."""
     from importlib.resources import files
@@ -2426,3 +2458,19 @@ def test_live_patrol_legs_on_mep_dev(client):
     named = add_patrol_roster_names(add_patrol_team_names(legs, client.api), client.api)
     assert sorted(named["patrol_member_names"].iloc[0]) == ["Ecoscope Leg Tester A", "Ecoscope Leg Tester B"]
     assert named["patrol_team_name"].iloc[0] != named["patrol_team"].iloc[0]
+
+
+def test_live_process_patrol_segments_details_on_mep_dev(client):
+    """Smoke test against the real API: the task runs on live legs. The test site's patrol forms
+    define no fields, so the stored details come back unchanged."""
+    tr = TimeRange(
+        since=datetime(2026, 1, 5, tzinfo=timezone.utc),
+        until=datetime(2026, 1, 7, tzinfo=timezone.utc),
+        timezone=UTC_TIMEZONEINFO,
+    )
+    patrols = get_patrols(client=client, time_range=tr, patrol_types=["ecoscope_leg_test"], status=["done"])
+    legs = get_patrol_segments_from_patrols_df(patrols_df=patrols, time_range=tr)
+    out = process_patrol_segments_details(df=legs, client=client)
+    assert len(out) == len(legs) == 3
+    assert out["patrol_segment_details"].tolist() == legs["patrol_segment_details"].tolist()
+    assert out["patrol_type_details"].tolist() == legs["patrol_type_details"].tolist()
