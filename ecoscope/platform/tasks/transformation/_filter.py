@@ -41,7 +41,7 @@ class ComparisonOperator(Enum):
 
 
 def column_kind(series: pd.Series) -> ColumnKind:
-    """What a column holds, as a filter operand is read and a preview describes it."""
+    """What a column holds, by dtype, so a filter operand is read as the same."""
     dtype = series.dtype
     if dtype.name == "geometry":
         return "geometry"
