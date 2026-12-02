@@ -888,8 +888,37 @@ def test_priority_takes_its_label_or_earthrangers_label_for_the_number():
     assert out["priority__value"].tolist() == [0, 100, 200, 300, 300, 150]
     assert "priority_label" not in out.columns
     again = set_event_display_names(out, TYPE_OPTIONS)
-    assert again["priority"].tolist()[:4] == ["Gray", "Green", "Amber", "Red"]
+    assert again["priority"].tolist() == ["Gray", "Green", "Amber", "Red", "Urgent", "150"]
     assert again["priority__value"].tolist() == out["priority__value"].tolist()
+
+
+def test_string_and_float_priorities_get_their_labels():
+    out = set_event_display_names(pd.DataFrame({"priority": ["100", "300", "150", "", None]}), {})
+    assert out["priority"].tolist() == ["Green", "Red", "150", None, None]
+    out = set_event_display_names(pd.DataFrame({"priority": [100.0, float("nan"), 150.0, 0.0]}), {})
+    assert out["priority"].tolist() == ["Green", None, "150", "Gray"]
+    assert out["priority__value"].tolist()[0] == 100.0 and pd.isna(out["priority__value"].iloc[1])
+
+
+def test_a_full_rerun_with_a_custom_label_changes_nothing():
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    df = gpd.GeoDataFrame(
+        {
+            "event_type": ["snare", "fire_rep"],
+            "event_category": ["security", None],
+            "priority": [300, 100],
+            "priority_label": ["Urgent", None],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs="EPSG:4326",
+    )
+    once = set_event_display_names(df, TYPE_OPTIONS)
+    twice = set_event_display_names(once, TYPE_OPTIONS)
+    assert once["priority"].tolist() == ["Urgent", "Green"]
+    pd.testing.assert_frame_equal(pd.DataFrame(twice), pd.DataFrame(once))
+    assert twice.crs == "EPSG:4326"
 
 
 def test_null_priority_stays_null():
