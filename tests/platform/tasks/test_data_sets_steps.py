@@ -46,12 +46,12 @@ def test_no_steps_returns_frame_and_writes_source_preview(tmp_path, events):
     assert len(written["steps"]) == 1
     source = written["steps"][0]
     assert source["rows"] == 5
-    assert [{k: c[k] for k in ("name", "type", "values") if k in c} for c in source["columns"]] == [
-        {"name": "event_type", "type": "text"},
-        {"name": "time", "type": "date"},
-        {"name": "dist_meters", "type": "number"},
-        {"name": "is_collected", "type": "boolean", "values": ["false", "true"]},
-        {"name": "geometry", "type": "geometry"},
+    assert [{k: c[k] for k in ("name", "kind", "values") if k in c} for c in source["columns"]] == [
+        {"name": "event_type", "kind": "text"},
+        {"name": "time", "kind": "time"},
+        {"name": "dist_meters", "kind": "number"},
+        {"name": "is_collected", "kind": "boolean", "values": ["false", "true"]},
+        {"name": "geometry", "kind": "geometry"},
     ]
     assert source["sample"][0] == {
         "event_type": "carcass",
@@ -98,8 +98,8 @@ def test_summary_by_month_and_group(tmp_path, events):
     ]
     written = preview(tmp_path)
     assert [s["rows"] for s in written["steps"]] == [5, 4, 4, 3]
-    assert [(c["name"], c["type"]) for c in written["steps"][3]["columns"]] == [
-        ("TemporalGrouper_%Y-%m", "text"),
+    assert [(c["name"], c["kind"]) for c in written["steps"][3]["columns"]] == [
+        ("TemporalGrouper_%Y-%m", "category"),
         ("event_type", "text"),
         ("events", "number"),
         ("distance", "number"),
@@ -112,9 +112,9 @@ def test_index_levels_a_step_adds_are_previewed_and_returned_as_columns(tmp_path
     assert list(result.columns) == ["TemporalGrouper_%Y", *events.columns]
     assert result.index.names == [None]
     first = preview(tmp_path)["steps"][1]["columns"][0]
-    assert {k: first[k] for k in ("name", "type", "values")} == {
+    assert {k: first[k] for k in ("name", "kind", "values")} == {
         "name": "TemporalGrouper_%Y",
-        "type": "text",
+        "kind": "category",
         "values": ["2025"],
     }
 
@@ -150,7 +150,7 @@ def test_summary_without_groups_gives_one_row_and_drops_geometry(tmp_path, event
     )
     assert type(result) is pd.DataFrame
     assert result.to_dict("records") == [{"types": 3.0, "furthest": 250.5}]
-    assert all(c["type"] != "geometry" for c in preview(tmp_path)["steps"][1]["columns"])
+    assert all(c["kind"] != "geometry" for c in preview(tmp_path)["steps"][1]["columns"])
 
 
 def test_steps_chain_through_other_tasks(tmp_path, events):
@@ -429,10 +429,10 @@ def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
     assert "NaN" not in text and "Infinity" not in text
     source = json.loads(text)["steps"][0]
     assert source["rows"] == n and len(source["sample"]) == 100
-    assert {c["name"]: c["type"] for c in source["columns"]} == {
+    assert {c["name"]: c["kind"] for c in source["columns"]} == {
         "name": "text",
-        "time": "date",
-        "naive": "date",
+        "time": "time",
+        "naive": "time",
         "value": "number",
         "whole": "number",
         "details": "other",
@@ -556,7 +556,8 @@ def test_preview_columns_carry_roles_after_each_step(tmp_path):
     )
     source, renamed = preview(tmp_path)["steps"]
     first = source["columns"][0]
-    assert (first["name"], first["type"], first["kind"], first["key"]) == ("Species", "text", "category", "species")
+    assert (first["name"], first["kind"], first["key"]) == ("Species", "category", "species")
+    assert "type" not in first
     assert [o["value"] for o in first["options"]] == ["Lion", "Leopard"]
     assert source["columns"][1]["kind"] == "number" and source["columns"][1]["source"] == "inferred"
     assert (renamed["columns"][0]["name"], renamed["columns"][0]["kind"]) == ("Animal", "category")

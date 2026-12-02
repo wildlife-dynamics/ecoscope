@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-Kind = Literal["category", "multi_category", "text", "number", "time", "geometry", "id", "other"]
+Kind = Literal["category", "multi_category", "boolean", "text", "number", "time", "geometry", "id", "other"]
 Role = Literal[
     "event_id", "event_type", "patrol_id", "patrol_type", "subject_id", "distance", "duration", "time_bucket"
 ]
@@ -54,7 +54,17 @@ def _is_geometry(series: pd.Series) -> bool:
 
 
 def _is_time(series: pd.Series) -> bool:
-    return isinstance(series.dtype, pd.DatetimeTZDtype)
+    return pd.api.types.is_datetime64_any_dtype(series)
+
+
+def _is_boolean(series: pd.Series) -> bool:
+    """A bool column, or an object column holding only booleans and nulls."""
+    if pd.api.types.is_bool_dtype(series):
+        return True
+    if series.dtype != object:
+        return False
+    values = series.dropna()
+    return bool(len(values)) and all(isinstance(v, (bool, np.bool_)) for v in values)
 
 
 def infer_column(name: str, series: pd.Series) -> ColumnDescription:
@@ -68,17 +78,20 @@ def infer_column(name: str, series: pd.Series) -> ColumnDescription:
             geometry_type = _GEOMETRY_TYPES.get(first.iloc[0].geom_type)
     elif _is_time(series):
         kind = "time"
-    elif pd.api.types.is_bool_dtype(series):
-        kind = "category"
-        options = [ColumnOption(value="true"), ColumnOption(value="false")]
+    elif _is_boolean(series):
+        kind = "boolean"
     elif pd.api.types.is_numeric_dtype(series):
         kind = "number"
+    elif pd.api.types.is_timedelta64_dtype(series):
+        kind = "other"
     elif series.dtype == object:
         values = series.dropna()
         if len(values) and isinstance(values.iloc[0], (list, dict)):
             kind = "other"
-        elif pd.api.types.infer_dtype(values) == "string" and all(_UUID.fullmatch(v) for v in values.unique()):
-            kind = "id"
+        elif pd.api.types.infer_dtype(values) == "string":
+            kind = "id" if all(_UUID.fullmatch(v) for v in values.unique()) else "text"
+        elif len(values):
+            kind = "other"  # mixed values, such as numbers and text
     return ColumnDescription(
         name=name,
         kind=kind,
@@ -96,6 +109,8 @@ def _agrees(declared: ColumnDescription, series: pd.Series) -> bool:
         return _is_time(series)
     if declared.kind == "geometry":
         return _is_geometry(series)
+    if declared.kind == "boolean":
+        return _is_boolean(series)
     return True
 
 

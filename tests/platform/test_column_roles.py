@@ -25,7 +25,7 @@ def test_infer_kinds_from_dtype():
         crs="EPSG:4326",
     )
     kinds = {c: infer_column(c, df[c]).kind for c in df.columns}
-    assert kinds == {"n": "number", "t": "time", "s": "text", "b": "category", "l": "other", "geometry": "geometry"}
+    assert kinds == {"n": "number", "t": "time", "s": "text", "b": "boolean", "l": "other", "geometry": "geometry"}
     assert infer_column("geometry", df["geometry"]).geometry_type == "point"
     assert infer_column("s", df["s"]).source == "inferred"
     assert infer_column("dist_meters", df["n"]).label == "Dist meters"
@@ -165,8 +165,8 @@ def test_text_of_only_uuids_infers_as_id():
     assert infer_column("u", uuids).kind == "id"
     assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", "eco_1"])).kind == "text"
     assert infer_column("u", pd.Series([None, None], dtype=object)).kind == "text"
-    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", 3])).kind == "text"
-    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", ["x"]])).kind == "text"
+    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", 3])).kind == "other"
+    assert infer_column("u", pd.Series(["d1b97267-f713-45be-8587-32e6b5996c82", ["x"]])).kind == "other"
 
 
 def test_category_options_from_data_are_sorted_after_the_declared_ones():

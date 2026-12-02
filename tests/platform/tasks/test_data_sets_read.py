@@ -613,7 +613,7 @@ WIDGET_SLOTS = {
         {"slot": "groupby_col", "kind": "id", "default": "groupby_col", "label": "Group"},
         {"slot": "speed_kmhr", "kind": "number", "default": "speed_kmhr", "label": "Speed (km/h)"},
         {"slot": "heading", "kind": "number", "default": "heading", "label": "Heading"},
-        {"slot": "junk_status", "kind": "category", "default": "junk_status", "label": "Junk status"},
+        {"slot": "junk_status", "kind": "boolean", "default": "junk_status", "label": "Junk status"},
     ],
     "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events": [
         {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},

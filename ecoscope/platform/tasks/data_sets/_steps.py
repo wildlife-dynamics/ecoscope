@@ -15,13 +15,13 @@ from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
 from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
-from ecoscope.platform.column_roles import ColumnDescription, builtin_columns, describe_frame, option_text
+from ecoscope.platform.column_roles import ColumnDescription, builtin_columns, describe_frame, infer_column, option_text
 from ecoscope.platform.data_sets import table_filename
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.analysis._summary import summarize_df
 from ecoscope.platform.tasks.data_sets._roles import advance_columns
 from ecoscope.platform.tasks.transformation._conversion import convert_values_to_timezone
-from ecoscope.platform.tasks.transformation._filter import column_kind, filter_df
+from ecoscope.platform.tasks.transformation._filter import filter_df
 from ecoscope.platform.tasks.transformation._indexing import add_temporal_index
 from ecoscope.platform.tasks.transformation._mapping import fill_na, map_columns, map_values
 from ecoscope.platform.tasks.transformation._sorting import sort_values
@@ -200,12 +200,10 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
     kinds = {}
     for position, name in enumerate(df.columns):
         series = df.iloc[:, position]
-        kind = kinds[position] = column_kind(series)
-        column: dict[str, Any] = {"name": str(name), "type": kind}
-        description = by_name.get(str(name))
-        if description is not None:
-            column.update({**description.model_dump(exclude_none=True), "name": str(name), "type": kind})
-        if kind == "boolean" or (description is not None and description.kind in ("category", "multi_category")):
+        description = by_name.get(str(name)) or infer_column(str(name), series)
+        kind = kinds[position] = description.kind
+        column: dict[str, Any] = {**description.model_dump(exclude_none=True), "name": str(name)}
+        if kind in ("boolean", "category", "multi_category"):
             present: Any = series.dropna()
             try:
                 present = present.unique()
@@ -240,7 +238,7 @@ def _geometry_cell(value: Any) -> str | None:
     return f"{value.geom_type} · {shapely.get_num_coordinates(value)} points"
 
 
-_EMPTY_DTYPES = {"number": "float64", "time": "datetime64[ns, UTC]"}
+_EMPTY_DTYPES = {"number": "float64", "time": "datetime64[ns, UTC]", "boolean": "bool"}
 
 
 def _empty_frame(described: list[ColumnDescription]) -> pd.DataFrame:
@@ -382,8 +380,8 @@ def apply_processing_steps(
 
     The preview goes to `data_sets/preview/<table_id>.json` in the results folder: the
     source table first, then the table after each step, each as its row count, its
-    columns and their kinds, and its first rows. A yes/no column, and a column described
-    as a category or multi-category, also lists the values present when there are at most
+    columns and their descriptions, and its first rows. A boolean, category or
+    multi-category column also lists the values present when there are at most
     `PREVIEW_MAX_VALUES` of them; no other column does. A step that
     cannot run is recorded there with its error before the task raises, and so is one
     that is not a valid step: an unknown task, or params its task does not accept.

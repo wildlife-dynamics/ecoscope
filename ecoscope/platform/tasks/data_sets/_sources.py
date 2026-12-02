@@ -89,7 +89,7 @@ class PatrolTrajectoriesColumns(PatrolTracksColumns):
     )
     heading: str | SkipJsonSchema[None] = column_slot("heading", "number", default="heading", label="Heading")
     junk_status: str | SkipJsonSchema[None] = column_slot(
-        "junk_status", "category", default="junk_status", label="Junk status"
+        "junk_status", "boolean", default="junk_status", label="Junk status"
     )
 
 
