@@ -75,6 +75,22 @@ def test_summarize_df_groupby(sample_dataframe):
     assert result.loc["Y", "Sum of A"] == 12
 
 
+@pytest.mark.parametrize("groupby_cols", [["Group"], ["Group", "B"]])
+@pytest.mark.parametrize("reset_index", [False, True])
+def test_summarize_df_groupby_of_no_rows_has_the_shape_of_a_grouped_summary(
+    sample_dataframe, groupby_cols, reset_index
+):
+    sample_dataframe["Group"] = ["X", "X", "Y", "Y", "Y"]
+    summary_params = [
+        StatSummaryParam(display_name="Sum of A", aggregator="sum", column="A"),
+        StatSummaryParam(display_name="Count of A", aggregator="count", column="A"),
+    ]
+    full = summarize_df(sample_dataframe, summary_params, groupby_cols=groupby_cols, reset_index=reset_index)
+    empty = summarize_df(sample_dataframe.iloc[0:0], summary_params, groupby_cols=groupby_cols, reset_index=reset_index)
+    assert len(empty) == 0
+    assert list(empty.columns) == list(full.columns) and list(empty.index.names) == list(full.index.names)
+
+
 def test_summarize_df_with_units(sample_dataframe):
     summary_params = [
         StatSummaryParam(

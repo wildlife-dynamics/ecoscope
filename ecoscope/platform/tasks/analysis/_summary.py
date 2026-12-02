@@ -216,7 +216,17 @@ def summarize_df(
     def summarize(df, summary_params):
         return pd.Series({param.display_name: summarize_column(df, param) for param in summary_params})
 
-    if groupby_cols:
+    if groupby_cols and df.empty:
+        # pandas gives an empty frame its input columns back from groupby().apply(); give the
+        # summary's own shape instead, each column typed as a summary of no rows would be.
+        template = summarize(df, summary_params)
+        index = (
+            pd.MultiIndex.from_frame(df[groupby_cols])
+            if len(groupby_cols) > 1
+            else pd.Index(df[groupby_cols[0]], name=groupby_cols[0])
+        )
+        result_df = pd.DataFrame({name: pd.Series([value]).iloc[:0] for name, value in template.items()}, index=index)
+    elif groupby_cols:
         result_df = df.groupby(groupby_cols).apply(  # type: ignore[call-overload]
             lambda x: summarize(x, summary_params), include_groups=False
         )

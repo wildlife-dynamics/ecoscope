@@ -1,4 +1,4 @@
-from typing import Any, Callable, get_args
+from typing import Any, Callable, cast, get_args
 
 import pandas as pd
 
@@ -10,8 +10,7 @@ from ecoscope.platform.column_roles import (
     describe_frame,
     infer_column,
 )
-from ecoscope.platform.indexes import TemporalGrouper
-from ecoscope.platform.tasks.transformation._mapping import map_columns
+from ecoscope.platform.tasks.transformation._mapping import map_columns, map_values
 
 _KEEPS_ROLE = {"sum", "mean", "min", "max"}
 _ROLES_WITH_UNIT = {"distance", "duration"}
@@ -23,7 +22,7 @@ def _get(params: Any, name: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
+def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
     renames = _get(params, "rename_columns", {})
     if isinstance(renames, list):
         renames = {_get(item, "original_name"): _get(item, "new_name") for item in renames}
@@ -49,36 +48,36 @@ def _map_columns(columns: list[ColumnDescription], params: dict[str, Any], frame
     return out
 
 
-def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
+def _map_values(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
     name = params["column_name"]
-    value_map = _get(params, "value_map", {})
-    missing = _get(params, "missing_values", "remove")
-    replacement = _get(params, "replacement")
-    output = _get(params, "output_column_name")
+    output = _get(params, "output_column_name") or name
     out = []
     for column in columns:
-        if output and column.name == output and output != name:
+        if column.name == output != name:
             continue  # replaced by the mapped copy of `name` below
         if column.name != name or column.kind != "category" or column.options is None:
             out.append(column)
             continue
+        # The task itself, on one row per option: what it does with values it has no key for
+        # (`missing_values`, `replacement`) and how it matches keys are then the task's own.
+        probe = pd.DataFrame({name: [o.value for o in column.options]})
+        mapped = map_values(
+            df=cast(Any, probe),
+            column_name=name,
+            value_map=_get(params, "value_map", {}),
+            missing_values=_get(params, "missing_values", "remove"),
+            replacement=_get(params, "replacement"),
+            output_column_name=output,
+        )[output]
         options: list[ColumnOption] = []
         seen = set()
-        for option in column.options:
-            if option.value in value_map:
-                value = str(value_map[option.value])
-            elif missing == "preserve":
-                value = option.value
-            elif missing == "replace" and replacement is not None:
-                value = str(replacement)
-            else:
+        for option, value in zip(column.options, mapped):
+            if pd.isna(value) or str(value) in seen:
                 continue
-            if value in seen:
-                continue
-            seen.add(value)
-            raw = option.raw if value == option.value else None
-            options.append(option.model_copy(update={"value": value, "raw": raw}))
-        if output and output != name:  # the mapped values go to a new column; `name` keeps its own
+            seen.add(str(value))
+            raw = option.raw if str(value) == option.value else None
+            options.append(option.model_copy(update={"value": str(value), "raw": raw}))
+        if output != name:  # the mapped values go to a new column; `name` keeps its own
             out.append(column)
             out.append(column.model_copy(update={"name": output, "label": default_label(output), "options": options}))
         else:
@@ -97,29 +96,7 @@ def _bucket_values(frame: pd.DataFrame, name: str, time_col: Any) -> list[str]:
     return sorted(str(v) for v in frame[name].dropna().unique())
 
 
-def _bucket_names(params: dict[str, Any]) -> list[str]:
-    groupers = _get(params, "groupers", [])
-    if not isinstance(groupers, list):
-        return []
-    names: list[str] = []
-    for grouper in groupers:
-        if isinstance(grouper, dict) and "temporal_index" in grouper:
-            grouper = TemporalGrouper.model_validate(grouper)
-        if isinstance(grouper, TemporalGrouper) and grouper.index_name not in names:
-            names.append(grouper.index_name)
-    return names
-
-
-def _add_temporal_index(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
-    if frame is None:
-        # The task sets each bucket as an index level, which becomes a leading column;
-        # a column already holding a bucket's name is replaced by it.
-        names = _bucket_names(params)
-        buckets = [
-            ColumnDescription(name=name, kind="category", role="time_bucket", label=default_label(name), source="step")
-            for name in names
-        ]
-        return [*buckets, *(c for c in columns if c.name not in names)]
+def _add_temporal_index(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
     known = {c.name for c in columns}
     added = []
     for name in frame.columns:
@@ -139,13 +116,10 @@ def _add_temporal_index(columns: list[ColumnDescription], params: dict[str, Any]
     return [*added, *columns]
 
 
-def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame | None):
+def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
     by_name = {c.name: c for c in columns}
     groupby_cols = _get(params, "groupby_cols", [])
     out = [by_name[name] for name in groupby_cols if name in by_name]
-    if frame is None and not groupby_cols and _get(params, "reset_index", False):
-        # Reset, the one-row index of an ungrouped summary becomes a column `index`.
-        out.append(ColumnDescription(name="index", kind="number", label=default_label("index"), source="step"))
     for param in params["summary_params"]:
         display_name = _get(param, "display_name")
         aggregator = _get(param, "aggregator")
@@ -169,7 +143,7 @@ def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], fram
 
 # Steps that rename, remap or regroup columns. Any other step (filter_df, sort_values,
 # fill_na, convert_values_to_timezone, ...) keeps the descriptions it was given.
-_RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFrame | None], list[ColumnDescription]]] = {
+_RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFrame], list[ColumnDescription]]] = {
     "map_columns": _map_columns,
     "map_values": _map_values,
     "add_temporal_index": _add_temporal_index,
@@ -178,12 +152,13 @@ _RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFram
 
 
 def advance_columns(
-    columns: list[ColumnDescription], task: str, params: dict[str, Any], frame: pd.DataFrame | None
+    columns: list[ColumnDescription], task: str, params: dict[str, Any], frame: pd.DataFrame
 ) -> list[ColumnDescription]:
     """The column descriptions after the step `task` ran with `params` and gave `frame`.
 
-    With no frame, as for a table with no rows, the step's rule gives them from the
-    descriptions and the params alone, and a task with no rule leaves them unchanged.
+    The step's rule carries roles, units, labels and declared options over to the columns
+    it moved, renamed or made; `describe_frame` then reconciles them with `frame`, so a
+    task with no rule, or a rule that fails, leaves inference to describe what changed.
     """
     result = columns
     rule = _RULES.get(task)
@@ -192,4 +167,4 @@ def advance_columns(
             result = rule(columns, params, frame)
         except Exception:
             result = columns
-    return result if frame is None else describe_frame(frame, result)
+    return describe_frame(frame, result)

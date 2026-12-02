@@ -267,10 +267,9 @@ def run_steps(
 ) -> tuple[pd.DataFrame, list[ColumnDescription]]:
     """Run `steps` on the table, write its preview, and return the result and its column descriptions.
 
-    A table with no rows is not passed to the tasks: each step's rule advances its column
-    descriptions from the step's params, and the table returned is an empty one with the
-    columns the steps would give. A table with no columns at all starts from the built-in
-    columns of `table_type`, when given.
+    A table with no rows goes through the tasks like any other and comes back with the
+    columns its steps give. A table with no columns at all starts from the built-in columns
+    of `table_type`, when given: its steps run on an empty table typed by their kinds.
 
     Raises `ValueError("step {n}: {error}")` after the preview is written when a step fails.
     """
@@ -286,16 +285,15 @@ def run_steps(
     else:
         described = describe_frame(frame, declared)
     entries = [_snapshot(frame if len(frame.columns) else _empty_frame(described), described)]
+    if len(frame.columns) == 0 and steps:
+        frame = _empty_frame(described)
     failure = None
     for number, raw in enumerate(steps, start=1):
         try:
             task, kwargs = _parse(raw)
-            if len(frame):
+            if len(frame.columns):
                 frame = _flat(_run(frame, task, kwargs))
                 described = advance_columns(described, task, kwargs, frame)
-            elif described:
-                described = advance_columns(described, task, kwargs, None)
-                frame = _empty_frame(described)
         except Exception as e:
             failure = ValueError(f"step {number}: {e}")
             entries.append({"rows": None, "columns": [], "sample": [], "error": str(failure)})
