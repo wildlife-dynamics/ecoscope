@@ -24,6 +24,7 @@ from ecoscope.platform.data_sets import (
 )
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.data_sets._derive import DerivedTables
+from ecoscope.platform.tasks.data_sets._steps import _empty_frame
 
 
 def _skipped_to_empty(df: Any) -> Any:
@@ -136,9 +137,14 @@ def gather_data_sets(
     for table_id, entry in tables.items():
         table_type, df = entry["table_type"], entry["frame"]
         written_as[table_id] = table_type
-        if df.empty and len(df.columns) == 0:
-            converted[table_id] = TABLE_TYPES[table_type].schema.empty_table()
-            continue
+        if len(df.columns) == 0:
+            # A skipped table is written with every column its type declares, as
+            # the table its processing steps would start from, so the manifest
+            # describes the file and a widget reads an empty table, not a KeyError.
+            df = _empty_frame(builtin_columns(table_type))
+            if len(df.columns) == 0:
+                converted[table_id] = TABLE_TYPES[table_type].schema.empty_table()
+                continue
         try:
             converted[table_id] = frame_to_table(df, table_type)
         except DataSetSchemaError as e:

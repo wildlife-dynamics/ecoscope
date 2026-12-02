@@ -448,7 +448,7 @@ def test_an_empty_table_with_steps_reads_with_the_columns_of_its_steps(tmp_path,
     assert list(df.columns) == ["category", "value"] and df.empty
 
 
-def test_a_skipped_table_without_steps_is_still_its_registered_empty_table(tmp_path):
+def test_a_skipped_table_without_steps_is_written_with_the_columns_its_manifest_lists(tmp_path):
     from wt_task import SKIP_SENTINEL, task
 
     from ecoscope.platform.column_roles import BUILTIN_COLUMNS
@@ -470,7 +470,18 @@ def test_a_skipped_table_without_steps_is_still_its_registered_empty_table(tmp_p
     assert (entry.table_type, entry.rows) == ("patrol_legs", 0)
     assert entry.columns == BUILTIN_COLUMNS["patrol_legs"]
     written = read_data_set_table(data_set_roots=json.dumps({"d": root}), source=ref("legs", "d"))
-    assert list(written.columns) == TABLE_TYPES["patrol_legs"].schema.empty_table().column_names
+    assert list(written.columns) == [c.name for c in entry.columns]
+    assert set(TABLE_TYPES["patrol_legs"].schema.names) <= set(written.columns)
+
+
+def test_a_skipped_events_table_binds_and_reads_its_id(tmp_path):
+    root = str(tmp_path)
+    gather_data_sets(
+        data_set="d", tables={"events": {"table_type": "patrol_events", "frame": pd.DataFrame()}}, root_path=root
+    )
+    source = PatrolEventsTable(data_set="d", table="events")
+    out = read_patrol_events_table(data_set_roots=json.dumps({"d": root}), source=source)
+    assert len(out) == 0 and {"id", "event_type", "time", "patrol_id", "geometry"} <= set(out.columns)
 
 
 def test_an_empty_column_is_resolved_as_if_none_was_chosen(tmp_path, patrol_events_gdf):
