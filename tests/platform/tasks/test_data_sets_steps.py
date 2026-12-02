@@ -4,7 +4,7 @@ import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 from ecoscope.platform.tasks.data_sets import apply_processing_steps, processing_step_schemas
 from ecoscope.platform.tasks.data_sets._steps import STEP_TASKS, ProcessingStep
@@ -58,7 +58,7 @@ def test_no_steps_returns_frame_and_writes_source_preview(tmp_path, events):
         "time": "2025-01-06T08:00:00+00:00",
         "dist_meters": 100.0,
         "is_collected": True,
-        "geometry": None,
+        "geometry": "POINT (36.8 -1.3)",
     }
     assert source["sample"][3]["dist_meters"] is None and source["sample"][4]["event_type"] is None
 
@@ -452,10 +452,10 @@ def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
         "mixed": 1,
         "delta": "0 days 00:00:00",
         "category": "a",
-        "geometry": None,
+        "geometry": "POINT (0 0)",
     }
-    assert second["value"] is None and second["details"] is None and second["mixed"] == "one"
-    assert third["value"] == 1.5 and third["details"] is None and third["mixed"] == 2.5
+    assert second["value"] is None and second["details"] == "1, 2" and second["mixed"] == "one"
+    assert third["value"] == 1.5 and third["details"] == "1, 2" and third["mixed"] == 2.5
 
 
 def test_unusable_table_id_is_refused_before_writing(tmp_path, events):
@@ -493,6 +493,20 @@ def test_preview_leaves_out_a_cell_that_holds_an_array(tmp_path):
     frame = pd.DataFrame({"a": [pd.Series([1, 2]), pd.array([1, None])], "n": [1, 2]})
     apply(frame, tmp_path)
     assert preview(tmp_path)["steps"][0]["sample"] == [{"a": None, "n": 1}, {"a": None, "n": 2}]
+
+
+def test_preview_joins_lists_of_names_and_summarizes_shapes(tmp_path):
+    frame = gpd.GeoDataFrame(
+        {"patrol_member_names": [["Crescent 2", "Crescent 1"], [], np.array(["Ecoscope Leg Vehicle"])]},
+        geometry=[LineString([(0, 0), (1, 1), (2, 2)]), Point(-123.456789, 47.812346), None],
+        crs="EPSG:4326",
+    )
+    apply(frame, tmp_path)
+    assert preview(tmp_path)["steps"][0]["sample"] == [
+        {"patrol_member_names": "Crescent 2, Crescent 1", "geometry": "LineString · 3 points"},
+        {"patrol_member_names": None, "geometry": "POINT (-123.45679 47.81235)"},
+        {"patrol_member_names": "Ecoscope Leg Vehicle", "geometry": None},
+    ]
 
 
 def test_apply_processing_steps_is_registered_no_cache():

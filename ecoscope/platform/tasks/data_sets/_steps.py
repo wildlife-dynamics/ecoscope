@@ -8,7 +8,9 @@ from typing import Annotated, Any, Callable, get_type_hints
 import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
+import shapely
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema
+from shapely.geometry.base import BaseGeometry
 from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
@@ -170,6 +172,12 @@ def _skipped_to_empty(df: Any) -> Any:
 
 
 def _json_cell(value: Any) -> Any:
+    # A list of plain values, such as the member names of a patrol leg, reads as those values joined.
+    if isinstance(value, (list, tuple, np.ndarray)) and all(
+        isinstance(v, (str, int, float, bool, np.generic)) for v in value
+    ):
+        joined = ", ".join(str(v.item() if isinstance(v, np.generic) else v) for v in value)
+        return joined or None
     unreadable = (list, tuple, dict, set, np.ndarray, bytes, pd.Series, pd.api.extensions.ExtensionArray)
     if value is None or isinstance(value, unreadable):
         return None
@@ -214,13 +222,22 @@ def _snapshot(df: pd.DataFrame, described: list[ColumnDescription]) -> dict[str,
 
     head = df.iloc[:PREVIEW_SAMPLE_ROWS]
     cells = [
-        [None] * len(head)
+        [_geometry_cell(v) for v in head.iloc[:, position].astype(object)]
         if kinds[position] == "geometry"
         else [_json_cell(v) for v in head.iloc[:, position].astype(object)]
         for position in range(len(df.columns))
     ]
     names = [c["name"] for c in columns]
     return {"rows": len(df), "columns": columns, "sample": [dict(zip(names, row)) for row in zip(*cells)]}
+
+
+def _geometry_cell(value: Any) -> str | None:
+    """A point as its WKT; any other shape as its type and how many points it has."""
+    if not isinstance(value, BaseGeometry) or value.is_empty:
+        return None
+    if value.geom_type == "Point":
+        return shapely.to_wkt(value, rounding_precision=5, trim=True)
+    return f"{value.geom_type} · {shapely.get_num_coordinates(value)} points"
 
 
 _EMPTY_DTYPES = {"number": "float64", "time": "datetime64[ns, UTC]"}
