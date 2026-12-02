@@ -950,3 +950,24 @@ def test_an_invalid_date_only_value_leaves_the_column_raw():
     )
     out = unpack_event_details(df, columns)
     assert out["Seen"].tolist() == ["2024-02-30", "2024-02-01"]
+
+
+def test_a_boolean_detail_field_is_a_boolean_column(schemas):
+    flagged = {
+        "properties": {"verified": {"title": "Verified", "type": "boolean"}},
+        "ordered_keys": ["verified"],
+    }
+    schemas({"sighting": flagged})
+    df = _events(
+        [
+            ["1", "sighting", "t", {"verified": True}],
+            ["2", "sighting", "t", {"verified": "false"}],
+            ["3", "sighting", "t", {}],
+        ]
+    )
+    columns = describe_event_details(df, client=None)
+    assert [(c["name"], c["kind"]) for c in columns] == [("Verified", "boolean")]
+    out = unpack_event_details(df, columns)
+    assert out["Verified"].tolist()[:2] == [True, False] and pd.isna(out["Verified"].iloc[2])
+    described = describe_columns(out, table_type="patrol_events", declared=columns)
+    assert next(c for c in described if c["name"] == "Verified")["kind"] == "boolean"

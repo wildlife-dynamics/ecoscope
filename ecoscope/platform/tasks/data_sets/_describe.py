@@ -42,6 +42,8 @@ def _field_kind(field: dict) -> Kind:
         return "other"
     if field_type in ("number", "integer"):
         return "number"
+    if field_type == "boolean":
+        return "boolean"
     if field_type == "string" and field.get("format") in ("date", "date-time"):
         return "time"
     return "text"
@@ -196,6 +198,12 @@ def _convert(series: pd.Series, kind: str, timezone: TimezoneInfo | None) -> pd.
             converted = converted.where(
                 ~dates, pd.to_datetime(series[dates], errors="coerce", format="ISO8601").dt.tz_localize(tz)
             )
+    elif kind == "boolean":
+        # EarthRanger stores JSON booleans; a form may have saved "true"/"false".
+        words = {"true": True, "false": False}
+        converted = series.map(
+            lambda v: v if isinstance(v, bool) else words.get(v.lower()) if isinstance(v, str) else None
+        )
     else:
         return series
     return converted if _all_convert(series, converted) else series
