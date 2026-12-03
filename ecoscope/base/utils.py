@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Any, Literal, Tuple
 
@@ -307,3 +308,39 @@ def hex_to_rgba(input: str) -> tuple:
 def color_tuple_to_css(color: Tuple[int, int, int, int]) -> str:
     # eg [255,0,120,255] converts to 'rgba(255,0,120,1)'
     return f"rgba({color[0]}, {color[1]}, {color[2]}, {color[3] / 255})"
+
+
+_NUMBER = r"-?\d+(?:\.\d+)?"
+# A class label as `apply_classification` writes it: a number, or a range "1.5 - 3.0".
+_CLASS_LABEL = re.compile(rf"^\s*({_NUMBER})(?:\s*-\s*({_NUMBER}))?\s*$")
+
+
+def class_label_bounds(label: object) -> tuple[float, float] | None:
+    """The (lower, upper) numbers of a class label such as "1.5 - 3.0" or "4", else None."""
+    if isinstance(label, (int, float, np.number)) and not isinstance(label, bool):
+        number = float(label)
+        return None if np.isnan(number) else (number, number)
+    match = _CLASS_LABEL.match(str(label))
+    if match is None:
+        return None
+    lower = float(match.group(1))
+    return lower, float(match.group(2)) if match.group(2) is not None else lower
+
+
+def order_class_positions(values: list) -> list[int]:
+    """Positions of `values` in class order: see `order_class_labels`."""
+    bounds = [class_label_bounds(v) for v in values]
+    ranked = sorted((b, i) for i, b in enumerate(bounds) if b is not None)
+    if not ranked:
+        return list(range(len(values)))
+    return [i for _, i in ranked] + [i for i, b in enumerate(bounds) if b is None]
+
+
+def order_class_labels(values: list) -> list:
+    """Put class labels in numeric order, low to high.
+
+    Labels that are numbers or ranges ("1.5 - 3.0", as `apply_classification` writes them)
+    are sorted by their bounds; other labels (e.g. a no-data class) keep their order and
+    come after them. If no label is a number or range, the order is unchanged.
+    """
+    return [values[i] for i in order_class_positions(values)]

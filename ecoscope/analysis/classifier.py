@@ -8,7 +8,7 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 
-from ecoscope.base.utils import hex_to_rgba
+from ecoscope.base.utils import hex_to_rgba, order_class_labels
 
 try:
     import mapclassify  # type: ignore[import-untyped]
@@ -42,6 +42,7 @@ def apply_classification(
     label_suffix: str = "",
     label_ranges: bool = False,
     label_decimals: int = 1,
+    no_data_label: str | None = None,
     **kwargs,
 ) -> pd.DataFrame:
     """
@@ -62,6 +63,9 @@ def apply_classification(
                          rather than the bin edges themselves.
     label_decimals (int): Applicable only when 'labels' is not set
                           Specifies the number of decimal places in the label
+    no_data_label (str): Class for rows with no value (NaN or None), e.g. "Unvisited" for grid cells
+                         nobody patrolled. Those rows are left out when the breaks are worked out.
+                         Defaults to None, which leaves them empty.
 
 
     **kwargs:
@@ -92,8 +96,31 @@ def apply_classification(
     if not output_column_name:
         output_column_name = f"{input_column_name}_classified"
 
-    if dataframe[input_column_name].nunique(dropna=False) == 1:
-        dataframe[output_column_name] = labels[0] if labels else dataframe[input_column_name]
+    column = dataframe[input_column_name]
+    has_value = column.notna().to_numpy()
+    if not has_value.all():
+        # Rows with no value are left out of the classification, so they neither break
+        # it (natural breaks rejects NaN) nor land in the lowest class.
+        output = np.full(len(dataframe), np.nan if no_data_label is None else no_data_label, dtype=object)
+        if has_value.any():
+            classified = apply_classification(
+                dataframe.loc[has_value, [input_column_name]].copy(),
+                input_column_name=input_column_name,
+                output_column_name=output_column_name,
+                labels=labels,
+                scheme=scheme,
+                label_prefix=label_prefix,
+                label_suffix=label_suffix,
+                label_ranges=label_ranges,
+                label_decimals=label_decimals,
+                **kwargs,
+            )
+            output[has_value] = classified[output_column_name].to_numpy(dtype=object)
+        dataframe[output_column_name] = output
+        return dataframe
+
+    if column.nunique() == 1:
+        dataframe[output_column_name] = labels[0] if labels else column
         return dataframe
 
     classifier_class = classification_methods.get(scheme)
@@ -101,20 +128,31 @@ def apply_classification(
     if not classifier_class:
         raise ValueError(f"Invalid classification scheme. Choose from: {list(classification_methods.keys())}")
 
-    classifier = classifier_class(dataframe[input_column_name].to_numpy(), **kwargs)
+    if scheme == "natural_breaks":
+        # Natural breaks is k-means from random starting centroids (drawn from numpy's
+        # global generator), so the same data could give different breaks on every run.
+        # Seed it for repeatable legends, and put the caller's random state back after.
+        state = np.random.get_state()
+        np.random.seed(0)
+        try:
+            classifier = classifier_class(column.to_numpy(), **kwargs)
+        finally:
+            np.random.set_state(state)
+    else:
+        classifier = classifier_class(column.to_numpy(), **kwargs)
     if labels is None:
         labels = classifier.bins
 
-        if label_ranges and pd.api.types.is_numeric_dtype(dataframe[input_column_name]):
+        if label_ranges and pd.api.types.is_numeric_dtype(column):
             # We could do this using mapclassify.get_legend_classes, but this generates a cleaner label
             def create_range_label(lower, upper):
                 lower = f"{lower:.{label_decimals}f}"
                 upper = f"{upper:.{label_decimals}f}"
                 return lower if lower == upper else f"{lower} - {upper}"
 
-            ranges = []
-            if dataframe[input_column_name].min() != labels[0]:
-                ranges.append(create_range_label(dataframe[input_column_name].min(), labels[0]))
+            # The first class runs from the smallest value to the first break; when they
+            # are equal (e.g. few distinct values) its label is that value alone.
+            ranges = [create_range_label(column.min(), labels[0])]
             ranges.extend([create_range_label(labels[i], labels[i + 1]) for i in range(len(labels) - 1)])
             labels = ranges
         else:
@@ -143,6 +181,8 @@ def apply_color_map(
     input_column_name: str,
     cmap: str | list[HexColor] | dict[ColorValue, HexColor],
     output_column_name: str | None = None,
+    no_data_value: ColorValue | None = None,
+    no_data_color: HexColor | None = None,
 ) -> pd.DataFrame:
     """
     Creates a new column on the provided dataframe with the given cmap applied over the specified input column
@@ -154,8 +194,14 @@ def apply_color_map(
         values to hex color strings. When a dict is provided, each key is a data value and each value is
         a hex color string (e.g. {"stop": "#FF0000", "go": "#00FF00"}). Data values not present in the
         dict are given set as fully transparent.
+        With a colormap name or a list, class labels from `apply_classification` (numbers or ranges such
+        as "1.5 - 3.0") take colours in class order, from the lowest class to the highest. Other values
+        take them in the order they first appear.
     output_column_name(str): The dataframe column that will contain the classification.
         Defaults to "<input_column_name>_colormap"
+    no_data_value (str, float): A value that marks rows with no data, e.g. the `no_data_label` given to
+        `apply_classification`. It is left out of the colour ramp and gets `no_data_color`.
+    no_data_color (str): Hex colour for `no_data_value`. Defaults to fully transparent, like empty values.
 
     Returns:
     The input dataframe with a color map appended.
@@ -166,6 +212,10 @@ def apply_color_map(
     NAN_COLOR = (0, 0, 0, 0)
 
     unique_non_na = s.dropna().unique()
+    if no_data_value is not None:
+        unique_non_na = unique_non_na[unique_non_na != no_data_value]
+    if not pd.api.types.is_numeric_dtype(s.dtype):
+        unique_non_na = np.asarray(order_class_labels(list(unique_non_na)), dtype=object)
     k = len(unique_non_na)
 
     if k == 0:
@@ -201,10 +251,18 @@ def apply_color_map(
         output_column_name = f"{input_column_name}_colormap"
 
     mapped = s.map(cmap_series)
+    if no_data_value is not None and isinstance(cmap, dict) and no_data_value in cmap:
+        # A dict that names the no-data value explicitly wins over no_data_color.
+        no_data_value = None
+    no_data_mask = (s == no_data_value).to_numpy() if no_data_value is not None else np.zeros(len(s), dtype=bool)
+    no_data_rgba = hex_to_rgba(no_data_color) if no_data_color else NAN_COLOR
     nan_mask = mapped.isna().to_numpy()
-    if nan_mask.any():
+    if nan_mask.any() or no_data_mask.any():
         mapped_arr = mapped.to_numpy()
-        dataframe[output_column_name] = [NAN_COLOR if nan_mask[i] else mapped_arr[i] for i in range(len(mapped_arr))]
+        dataframe[output_column_name] = [
+            no_data_rgba if no_data_mask[i] else NAN_COLOR if nan_mask[i] else mapped_arr[i]
+            for i in range(len(mapped_arr))
+        ]
     else:
         dataframe[output_column_name] = mapped
     return dataframe

@@ -340,3 +340,30 @@ def persist_geoarrow_for_pydeck(
     buffer = io.BytesIO()
     gdf.to_parquet(buffer, index=False, geometry_encoding="geoarrow")
     return _persist_bytes(buffer.getvalue(), root_path, target)
+
+
+def sort_legend_rows(lookup, label_column: str, ascending: bool):
+    """Sort one row per legend entry by its label.
+
+    Class labels (numbers, or ranges such as "1.5 - 3.0" from `apply_classification`) sort by
+    their numbers, so "10.0 - 20.0" comes after "2.0 - 10.0"; other labels in the same legend
+    (e.g. a no-data class) go last. Legends without class labels sort as before: numeric
+    strings by number, the rest alphabetically.
+    """
+    import pandas as pd  # type: ignore[import-untyped]
+
+    from ecoscope.base.utils import class_label_bounds, order_class_positions
+
+    labels = lookup[label_column].tolist()
+    if any(class_label_bounds(label) is not None for label in labels):
+        order = order_class_positions(labels)
+        if not ascending:
+            ranked = [i for i in order if class_label_bounds(labels[i]) is not None]
+            order = ranked[::-1] + order[len(ranked) :]
+        return lookup.iloc[order]
+
+    def as_numbers(col):
+        numbers = pd.to_numeric(col, errors="coerce")
+        return numbers if numbers.notna().all() else col
+
+    return lookup.sort_values(label_column, ascending=ascending, key=as_numbers)
