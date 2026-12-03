@@ -37,6 +37,7 @@ from ._indexing import (
     trend_groupby_columns,
 )
 from ._leg_apportion import apportion_legs_by_spatial_index
+from ._leg_clip import clip_patrol_tracks_to_legs
 from ._leg_names import add_leg_names_to_tracks, add_patrol_type_display_from_legs
 from ._mapping import (
     RenameColumn,
@@ -64,6 +65,7 @@ __all__ = [
     "add_leg_names_to_tracks",
     "add_patrol_type_display_from_legs",
     "apportion_legs_by_spatial_index",
+    "clip_patrol_tracks_to_legs",
     "align_keyed_iterable_to_reference",
     "apply_classification",
     "apply_color_map",
