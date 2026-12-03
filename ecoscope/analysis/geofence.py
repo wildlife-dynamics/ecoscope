@@ -82,7 +82,14 @@ class GeoFenceCrossing:
             geofence = fence.geometry
             traj = traj_gdf.loc[traj_gdf.intersects(geofence)].copy()
             traj["segment_geometry"] = traj["geometry"]
-            traj.set_geometry(traj.intersection(geofence), inplace=True)
+            # Put the crossing points in a new geometry column after `segment_geometry`.
+            # set_geometry(..., inplace=True) on a Series keeps the old column's place in
+            # geopandas >= 1.2.1 but moved it to the end before, so the order is set here.
+            geometry_name = traj.geometry.name
+            crossings = traj.intersection(geofence)
+            traj = traj.drop(columns=geometry_name)
+            traj[geometry_name] = crossings
+            traj = traj.set_geometry(geometry_name)
             traj = traj.explode(index_parts=False)
             traj = traj.loc[traj["geometry"].type == "Point"]
 
