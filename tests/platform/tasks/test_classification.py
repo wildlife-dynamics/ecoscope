@@ -239,3 +239,38 @@ def test_classify_seasons():
     result = classify_seasons(trajectory, season_windows)
 
     assert "season" in result.columns
+
+
+def test_apply_classification_no_data_label():
+    df = pd.DataFrame({"value": [1.0, np.nan, 2.0, 3.0, 4.0]})
+    result = apply_classification(
+        df,
+        input_column_name="value",
+        output_column_name="bins",
+        label_options=DefaultLabels(label_ranges=True, label_decimals=0),
+        classification_options=SharedArgs(k=2),
+        no_data_label="Unvisited",
+    )
+    assert result["bins"].tolist() == ["1 - 2", "Unvisited", "1 - 2", "2 - 4", "2 - 4"]
+
+
+def test_apply_classification_then_color_map_no_data():
+    df = pd.DataFrame({"value": [4.0, np.nan, 1.0, 2.0, 3.0]})
+    classified = apply_classification(
+        df,
+        input_column_name="value",
+        output_column_name="bins",
+        label_options=DefaultLabels(label_ranges=True, label_decimals=0),
+        classification_options=SharedArgs(k=2),
+        no_data_label="Unvisited",
+    )
+    result = apply_color_map(
+        classified,
+        input_column_name="bins",
+        colormap=["#ff0000", "#00ff00"],
+        output_column_name="colors",
+        no_data_value="Unvisited",
+        no_data_color="#bdbdbd",
+    )
+    by_bin = dict(zip(result["bins"], result["colors"]))
+    assert by_bin == {"1 - 2": (255, 0, 0, 255), "2 - 4": (0, 255, 0, 255), "Unvisited": (189, 189, 189, 255)}

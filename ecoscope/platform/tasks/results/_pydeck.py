@@ -13,7 +13,7 @@ from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
 from ecoscope.platform.annotations import AdvancedField, AnyGeoDataFrame, CacheableModel
-from ecoscope.platform.tasks.results._map_utils import TileLayer
+from ecoscope.platform.tasks.results._map_utils import TileLayer, sort_legend_rows
 
 
 class DeckJsonSpec(BaseModel, CacheableModel):
@@ -312,12 +312,7 @@ class LegendFromDataframe:
         """
         lookup = df.drop_duplicates(subset=self.label_column)[[self.label_column, self.color_column]]
         if self.sort:
-            lookup = lookup.sort_values(
-                self.label_column,
-                ascending=True if self.sort == "ascending" else False,
-                # Coerce numeric strings so e.g. "10" sorts after "2" rather than before.
-                key=lambda col: pd.to_numeric(col, errors="ignore"),  # type: ignore[call-overload]
-            )
+            lookup = sort_legend_rows(lookup, self.label_column, ascending=self.sort == "ascending")
         return LegendSegment(
             title=self.display_name,
             values=[

@@ -158,3 +158,17 @@ def test_hex_to_rgba(hex_str, expected):
 def test_hex_to_rgba_invalid(hex_str):
     with pytest.raises(ValueError):
         hex_to_rgba(hex_str)
+
+
+def test_order_class_labels():
+    from ecoscope.base.utils import order_class_labels
+
+    assert order_class_labels(["10.0 - 20.0", "Unvisited", "2.0 - 10.0", "1.0"]) == [
+        "1.0",
+        "2.0 - 10.0",
+        "10.0 - 20.0",
+        "Unvisited",
+    ]
+    assert order_class_labels(["-5 - -1", "-10 - -5"]) == ["-10 - -5", "-5 - -1"]
+    assert order_class_labels(["Fast", "Slow", "Medium"]) == ["Fast", "Slow", "Medium"]
+    assert order_class_labels([3.0, 1.0, 2.0]) == [1.0, 2.0, 3.0]

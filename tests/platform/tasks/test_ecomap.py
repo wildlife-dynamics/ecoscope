@@ -554,3 +554,29 @@ def test_legend_shows_all_labels_with_shared_colors(trajectories):
     assert "Subject A" in map_html, "Legend missing 'Subject A'"
     assert "Subject B" in map_html, "Legend missing 'Subject B'"
     assert "Subject C" in map_html, "Legend missing 'Subject C'"
+
+
+@pytest.mark.parametrize(
+    "labels,ascending,expected",
+    [
+        (
+            ["10.0 - 20.0", "Unvisited", "2.0 - 10.0", "1.0 - 2.0"],
+            True,
+            ["1.0 - 2.0", "2.0 - 10.0", "10.0 - 20.0", "Unvisited"],
+        ),
+        (
+            ["10.0 - 20.0", "Unvisited", "2.0 - 10.0", "1.0 - 2.0"],
+            False,
+            ["10.0 - 20.0", "2.0 - 10.0", "1.0 - 2.0", "Unvisited"],
+        ),
+        (["10", "9", "100"], True, ["9", "10", "100"]),
+        (["Slow", "Fast"], True, ["Fast", "Slow"]),
+    ],
+)
+def test_legend_sort_orders_class_labels_by_number(labels, ascending, expected):
+    import pandas as pd
+
+    from ecoscope.platform.tasks.results._map_utils import sort_legend_rows
+
+    lookup = pd.DataFrame({"bins": labels, "colors": range(len(labels))})
+    assert sort_legend_rows(lookup, "bins", ascending=ascending)["bins"].tolist() == expected

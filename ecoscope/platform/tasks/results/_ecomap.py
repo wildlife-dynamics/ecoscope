@@ -12,6 +12,7 @@ from ecoscope.platform.annotations import AdvancedField, AnyGeoDataFrame, Cachea
 from ecoscope.platform.tasks.results._map_utils import (
     OpacityAnnotation,
     TileLayer,
+    sort_legend_rows,
 )
 
 UnitType = Literal["meters", "pixels", "common"]
@@ -477,12 +478,8 @@ def draw_ecomap(
             if layer_def.legend.label_column and layer_def.legend.color_column:
                 lookup = layer_def.geodataframe.drop_duplicates(subset=layer_def.legend.label_column)
                 if layer_def.legend.sort:
-                    lookup = lookup.sort_values(
-                        layer_def.legend.label_column,
-                        ascending=True if layer_def.legend.sort == "ascending" else False,
-                        # Attempt to coerce numeric strings to numbers
-                        # in order to maintain a proper numeric sort
-                        key=lambda col: pd.to_numeric(col, errors="ignore"),  # type: ignore[call-overload]
+                    lookup = sort_legend_rows(
+                        lookup, layer_def.legend.label_column, ascending=layer_def.legend.sort == "ascending"
                     )
                 for _, row in lookup.iterrows():
                     layer_labels.append(row[layer_def.legend.label_column])
