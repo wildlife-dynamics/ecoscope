@@ -72,6 +72,52 @@ def test_counts_distinct_patrols_per_cell():
     )
     grid = summarize_patrol_grid(tracks, _grid(), _time_range())
     assert grid["patrol_count"].tolist() == [1, 2, 1]
+    # p1's two segments in cell 1 follow each other: one visit
+    assert grid["visit_count"].tolist() == [1, 2, 1]
+
+
+def _out_and_back() -> gpd.GeoDataFrame:
+    # One patrol drives out from cell 0 to cell 2 and back to cell 0, an hour a segment.
+    return _segments(
+        [
+            ("p1", "l1", 0, 1, [(100, 500), (900, 500)]),  # cell 0
+            ("p1", "l1", 1, 2, [(900, 500), (2500, 500)]),  # cells 0, 1, 2
+            ("p1", "l1", 2, 3, [(2500, 500), (2900, 500)]),  # cell 2
+            ("p1", "l1", 3, 4, [(2900, 500), (1500, 500)]),  # cells 2, 1
+            ("p1", "l1", 4, 5, [(1500, 500), (200, 500)]),  # cells 1, 0
+        ]
+    )
+
+
+def test_counts_separate_visits_by_one_patrol():
+    grid = summarize_patrol_grid(_out_and_back(), _grid(), _time_range())
+    assert grid["patrol_count"].tolist() == [1, 1, 1]
+    # cells 0 and 1 are passed on the way out and again on the way back (2 h and 1 h away);
+    # in cell 2 the patrol turned round without leaving
+    assert grid["visit_count"].tolist() == [2, 2, 1]
+
+
+def test_visits_follow_time_not_row_order():
+    tracks = _out_and_back().iloc[::-1]
+    grid = summarize_patrol_grid(tracks, _grid(), _time_range())
+    assert grid["visit_count"].tolist() == [2, 2, 1]
+
+
+def test_coming_back_sooner_than_min_minutes_away_is_the_same_visit():
+    grid = summarize_patrol_grid(_out_and_back(), _grid(), _time_range(), min_minutes_away=90)
+    assert grid["visit_count"].tolist() == [2, 1, 1]  # 2 h away from cell 0, 1 h from cell 1
+    # a 6 minute dip into the next cell, as along a cell edge, is one visit by default
+    tracks = _segments(
+        [
+            ("p1", "l1", 0, 0.1, [(100, 500), (900, 500)]),  # cell 0
+            ("p1", "l1", 0.1, 0.2, [(1100, 500), (1200, 500)]),  # cell 1 only
+            ("p1", "l1", 0.2, 0.3, [(900, 600), (100, 600)]),  # cell 0
+        ]
+    )
+    grid = summarize_patrol_grid(tracks, _grid(), _time_range())
+    assert grid["visit_count"].tolist() == [1, 1, 0]
+    grid = summarize_patrol_grid(tracks, _grid(), _time_range(), min_minutes_away=5)
+    assert grid["visit_count"].tolist() == [2, 1, 0]
 
 
 def test_shares_time_and_distance_by_length_in_each_cell():
@@ -87,6 +133,7 @@ def test_standing_still_keeps_its_time():
     grid = summarize_patrol_grid(tracks, _grid(), _time_range())
     assert grid["hours_patrolled"].tolist() == [0.0, 0.0, 3.0]
     assert grid["patrol_count"].tolist() == [0, 0, 1]
+    assert grid["visit_count"].tolist() == [0, 0, 1]
 
 
 def test_days_since_patrol_counts_back_from_the_end_of_the_period():
@@ -135,6 +182,7 @@ def test_other_crs_and_extra_prefix_columns():
 def test_empty_tracks_give_an_unpatrolled_grid():
     grid = summarize_patrol_grid(_segments([]).iloc[0:0], _grid(), _time_range())
     assert grid["patrol_count"].tolist() == [0, 0, 0]
+    assert grid["visit_count"].tolist() == [0, 0, 0]
     assert grid["days_since_patrol"].isna().all()
 
 
@@ -206,6 +254,7 @@ def test_a_pause_between_legs_is_left_out():
     grid = summarize_patrol_grid(clipped, _grid(), _time_range())
     assert grid["hours_patrolled"].tolist() == pytest.approx([1.0, 0.0, 1.0])
     assert grid["patrol_count"].tolist() == [1, 0, 1]
+    assert grid["visit_count"].tolist() == [1, 0, 1]
 
 
 def test_a_segment_crossing_the_leg_end_is_cut():

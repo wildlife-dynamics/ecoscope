@@ -1,4 +1,4 @@
-"""Patrol effort per grid cell: how many patrols, how recently, how long, and how much of the area.
+"""Patrol effort per grid cell: how many patrols and visits, how recently, how long, and how much of the area.
 
 `summarize_patrol_grid` overlays patrol track segments on a grid (from `create_meshgrid`) and
 adds per-cell columns; `calculate_patrol_coverage` turns those into the share of the area
@@ -23,6 +23,7 @@ from ecoscope.platform.tasks.transformation._leg_clip import find_column, trim_s
 logger = logging.getLogger(__name__)
 
 PATROL_COUNT = "patrol_count"
+VISIT_COUNT = "visit_count"
 LAST_PATROLLED = "last_patrolled"
 DAYS_SINCE_PATROL = "days_since_patrol"
 HOURS_PATROLLED = "hours_patrolled"
@@ -31,8 +32,26 @@ KM_PATROLLED = "km_patrolled"
 PATROL_ID_COLUMNS = ("patrol_id", "extra__patrol_id")
 
 
+def _count_visits(pieces: pd.DataFrame, min_minutes_away: float) -> pd.Series:
+    """Separate visits per cell, from one row per (segment, cell) piece.
+
+    `pieces` has `cell`, `patrol`, `order` (the segment's place in its patrol's track,
+    0, 1, 2, ...), `start` and `end`. A patrol's pieces in a cell from consecutive
+    segments are one visit. When segments outside the cell come between two of its
+    pieces, the patrol left: that is a new visit if the time from the end of the earlier
+    piece's segment to the start of the later one is at least `min_minutes_away`.
+    """
+    ordered = pieces.sort_values(["cell", "patrol", "order"], kind="stable")
+    same_run = (ordered["cell"] == ordered["cell"].shift()) & (ordered["patrol"] == ordered["patrol"].shift())
+    left_the_cell = ordered["order"] - ordered["order"].shift() > 1
+    away = (ordered["start"] - ordered["end"].shift()).dt.total_seconds() / 60
+    new_visit = ~same_run | (left_the_cell & (away >= min_minutes_away))
+    return new_visit.groupby(ordered["cell"]).sum()
+
+
 def _empty_summary(grid: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     grid[PATROL_COUNT] = 0
+    grid[VISIT_COUNT] = 0
     grid[LAST_PATROLLED] = pd.Series(pd.NaT, index=grid.index, dtype="datetime64[ns, UTC]")
     grid[DAYS_SINCE_PATROL] = np.nan
     grid[HOURS_PATROLLED] = 0.0
@@ -73,6 +92,16 @@ def summarize_patrol_grid(
             " or `extra__patrol_id`.",
         ),
     ] = None,
+    min_minutes_away: Annotated[
+        float,
+        AdvancedField(
+            default=30,
+            ge=0,
+            description="For the visit count: how long, in minutes, a patrol must be out of a cell"
+            " before coming back counts as another visit. Keeps a track running along a cell's edge"
+            " from counting many visits.",
+        ),
+    ] = 30,
 ) -> AnyGeoDataFrame:
     """Summarize the patrols in each grid cell.
 
@@ -80,6 +109,11 @@ def summarize_patrol_grid(
 
     - `patrol_count`: distinct patrols whose track entered the cell (0 if none). This is
       the revisitation map: how many separate patrols covered each part of the area.
+    - `visit_count`: separate times patrols were in the cell (0 if none). A patrol that
+      leaves the cell for at least `min_minutes_away` minutes and comes back counts again,
+      so a patrol going out and back along the same road counts twice; this is never less
+      than `patrol_count`. Time away is measured between whole track segments, so with
+      sparse fixes a short excursion can count as longer than it was.
     - `hours_patrolled` / `km_patrolled`: patrol time and distance in the cell (0 if none).
       Each segment's time and distance are shared between the cells it crosses by its
       length in each, measured in the cell's real shape; a segment with no length (the
@@ -130,10 +164,20 @@ def summarize_patrol_grid(
     pieces = line_cell_pieces(segments.geometry.to_crs(grid.crs), grid.geometry)
     rows = pieces["line"].to_numpy()
     share = pieces["share"].to_numpy()
+    starts = pd.to_datetime(segments["segment_start"], utc=True)
+    # Each segment's place in its own patrol's track, by start time.
+    order = (
+        pd.DataFrame({"patrol": segments[patrol_column].to_numpy(), "start": starts.to_numpy()})
+        .groupby("patrol", sort=False)["start"]
+        .rank(method="first")
+        .to_numpy()
+    )
     per_piece = pd.DataFrame(
         {
             "cell": pieces["cell"].to_numpy(),
             "patrol": segments[patrol_column].to_numpy()[rows],
+            "order": order[rows],
+            "start": starts.to_numpy()[rows],
             "end": pd.to_datetime(segments["segment_end"], utc=True).to_numpy()[rows],
             "hours": pd.to_numeric(segments["timespan_seconds"], errors="coerce").fillna(0).to_numpy()[rows]
             * share
@@ -151,6 +195,7 @@ def summarize_patrol_grid(
     )
 
     grid[PATROL_COUNT] = per_cell[PATROL_COUNT].reindex(grid.index).fillna(0).astype(int)
+    grid[VISIT_COUNT] = _count_visits(per_piece, min_minutes_away).reindex(grid.index).fillna(0).astype(int)
     grid[LAST_PATROLLED] = pd.to_datetime(per_cell[LAST_PATROLLED].reindex(grid.index), utc=True)
     until_utc = until.tz_convert("UTC")
     grid[DAYS_SINCE_PATROL] = (until_utc - grid[LAST_PATROLLED]).dt.total_seconds() / 86400
@@ -158,10 +203,11 @@ def summarize_patrol_grid(
     grid[KM_PATROLLED] = per_cell[KM_PATROLLED].reindex(grid.index).fillna(0.0)
 
     logger.info(
-        "Patrol grid: %d of %d cells patrolled by %d patrols, %.1f h of %.1f h of track",
+        "Patrol grid: %d of %d cells patrolled by %d patrols in %d visits, %.1f h of %.1f h of track",
         int((grid[PATROL_COUNT] > 0).sum()),
         len(grid),
         segments[patrol_column].nunique(),
+        int(grid[VISIT_COUNT].sum()),
         grid[HOURS_PATROLLED].sum(),
         pd.to_numeric(segments["timespan_seconds"], errors="coerce").sum() / 3600,
     )
