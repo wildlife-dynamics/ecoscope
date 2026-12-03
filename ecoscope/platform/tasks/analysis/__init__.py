@@ -26,6 +26,7 @@ from ._low_effort_mask import drop_inactive_grid_cells, mask_low_effort_cells
 from ._mcp import calculate_minimum_convex_polygon
 from ._ndvi_tile import create_ndvi_tile
 from ._patrol_density import set_patrol_weighting_spec
+from ._patrol_grid import calculate_patrol_coverage, summarize_patrol_grid
 from ._patrol_summary import (
     set_encounter_rate_metrics,
     set_event_aggregation,
@@ -75,6 +76,7 @@ __all__ = [
     "calculate_feature_density",
     "calculate_linear_time_density",
     "calculate_minimum_convex_polygon",
+    "calculate_patrol_coverage",
     "create_forest_layers",
     "create_meshgrid",
     "create_ndvi_tile",
@@ -108,4 +110,5 @@ __all__ = [
     "set_patrol_weighting_spec",
     "set_trend_model",
     "summarize_df",
+    "summarize_patrol_grid",
 ]
