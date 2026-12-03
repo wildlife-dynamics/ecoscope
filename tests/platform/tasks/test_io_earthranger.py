@@ -650,6 +650,7 @@ def test_patrol_events_combined():
         "include_patrol_details": patrol_obs_args["include_patrol_details"],
         "sub_page_size": 100,
         "patrols_overlap_daterange": True,
+        "filter": 0,  # "clean" by default
     }
     expected_patrol_events_call_args = {
         "since": patrol_events_args["time_range"].since.isoformat(),
@@ -1326,6 +1327,7 @@ def test_get_patrol_observations_via_warehouse_client():
         "include_patrol_details": True,
         "sub_page_size": 100,
         "patrols_overlap_daterange": True,
+        "filter": 0,
     }
     assert isinstance(result, gpd.GeoDataFrame)
     assert "geometry" in result
@@ -1348,9 +1350,10 @@ def test_get_patrol_observations_from_patrols_df_via_warehouse_client():
     mock_warehouse_client.get_patrol_observations.assert_called_once()
     mock_legacy_client.api.get_patrol_observations.assert_not_called()
     call_kwargs = mock_warehouse_client.get_patrol_observations.call_args.kwargs
-    assert set(call_kwargs.keys()) == {"patrols_df", "include_patrol_details", "sub_page_size"}
+    assert set(call_kwargs.keys()) == {"patrols_df", "include_patrol_details", "sub_page_size", "filter"}
     assert call_kwargs["include_patrol_details"] is True
     assert call_kwargs["sub_page_size"] == 100
+    assert call_kwargs["filter"] == 0
     assert call_kwargs["patrols_df"] is patrols_df
     assert isinstance(result, gpd.GeoDataFrame)
     assert "geometry" in result
@@ -1382,6 +1385,89 @@ def test_get_subjectgroup_observations_via_warehouse_client_forwards_filter(filt
     mock_warehouse_client.get_subjectgroup_observations.assert_called_once()
     mock_legacy_client.api.get_subjectgroup_observations.assert_not_called()
     assert mock_warehouse_client.get_subjectgroup_observations.call_args.kwargs["filter"] == expected_int
+
+
+_PATROL_OBS_TIME_RANGE = TimeRange(
+    since=datetime.strptime("2024-01-01", "%Y-%m-%d").replace(tzinfo=timezone.utc),
+    until=datetime.strptime("2024-03-01", "%Y-%m-%d").replace(tzinfo=timezone.utc),
+    timezone=UTC_TIMEZONEINFO,
+)
+
+
+@pytest.mark.parametrize("use_warehouse", [True, False])
+@pytest.mark.parametrize(
+    "filter_value, expected_int",
+    list(_EXCLUSION_FILTER_TO_INT.items()),
+)
+def test_get_patrol_observations_forwards_filter(use_warehouse, filter_value, expected_int):
+    source = _source()
+    source.api.get_patrol_observations_with_patrol_filter.return_value = pd.DataFrame()
+    if use_warehouse:
+        source.warehouse = MagicMock()
+        source.warehouse.get_patrol_observations_with_patrol_filter.return_value = (
+            _make_patrol_observations_arrow_table()
+        )
+
+    get_patrol_observations(
+        client=source,
+        time_range=_PATROL_OBS_TIME_RANGE,
+        patrol_types=["routine_patrol"],
+        raise_on_empty=False,
+        filter=filter_value,
+    )
+
+    backend = source.warehouse if use_warehouse else source.api
+    backend.get_patrol_observations_with_patrol_filter.assert_called_once()
+    assert backend.get_patrol_observations_with_patrol_filter.call_args.kwargs["filter"] == expected_int
+
+
+@pytest.mark.parametrize("use_warehouse", [True, False])
+@pytest.mark.parametrize(
+    "filter_value, expected_int",
+    list(_EXCLUSION_FILTER_TO_INT.items()),
+)
+def test_get_patrol_observations_from_patrols_df_forwards_filter(use_warehouse, filter_value, expected_int):
+    source = _source()
+    source.api.get_patrol_observations.return_value = pd.DataFrame()
+    if use_warehouse:
+        source.warehouse = MagicMock()
+        source.warehouse.get_patrol_observations.return_value = _make_patrol_observations_arrow_table()
+
+    get_patrol_observations_from_patrols_df(
+        client=source,
+        patrols_df=pd.DataFrame({"id": ["patrol-1"], "state": ["done"]}),
+        raise_on_empty=False,
+        filter=filter_value,
+    )
+
+    backend = source.warehouse if use_warehouse else source.api
+    backend.get_patrol_observations.assert_called_once()
+    assert backend.get_patrol_observations.call_args.kwargs["filter"] == expected_int
+
+
+@pytest.mark.parametrize("use_warehouse", [True, False])
+def test_patrol_observation_tasks_default_to_clean(use_warehouse):
+    """Flagged (junk) points stay out unless a workflow asks for them, on both backends."""
+    source = _source()
+    source.api.get_patrol_observations_with_patrol_filter.return_value = pd.DataFrame()
+    source.api.get_patrol_observations.return_value = pd.DataFrame()
+    if use_warehouse:
+        source.warehouse = MagicMock()
+        source.warehouse.get_patrol_observations_with_patrol_filter.return_value = (
+            _make_patrol_observations_arrow_table()
+        )
+        source.warehouse.get_patrol_observations.return_value = _make_patrol_observations_arrow_table()
+
+    get_patrol_observations(
+        client=source, time_range=_PATROL_OBS_TIME_RANGE, patrol_types=["routine_patrol"], raise_on_empty=False
+    )
+    get_patrol_observations_from_patrols_df(
+        client=source, patrols_df=pd.DataFrame({"id": ["patrol-1"], "state": ["done"]}), raise_on_empty=False
+    )
+
+    backend = source.warehouse if use_warehouse else source.api
+    assert backend.get_patrol_observations_with_patrol_filter.call_args.kwargs["filter"] == 0
+    assert backend.get_patrol_observations.call_args.kwargs["filter"] == 0
 
 
 @pytest.mark.parametrize("value", [True, False])

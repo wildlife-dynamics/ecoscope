@@ -1147,6 +1147,7 @@ class EarthRangerIO(ERClient):
         include_patrol_details: bool = False,
         sub_page_size: int | None = None,
         patrols_overlap_daterange: bool = True,
+        filter: int | None = None,
         **kwargs,
     ) -> Relocations | pd.DataFrame:
         """
@@ -1176,6 +1177,9 @@ class EarthRangerIO(ERClient):
             Optionally set a specific sub_page_size for this request, instead of using the client default
         patrols_overlap_daterange: bool, default True
             If false, restricts patrols to only those that start within the bounds of the provided time range
+        filter: int | None
+            Exclusion-flag filter for the observations, as in `get_subject_observations`
+            (0 returns only clean observations). Not applied to the patrols query.
         kwargs
             Additional parameters to pass to `get_subject_observations`.
 
@@ -1195,11 +1199,20 @@ class EarthRangerIO(ERClient):
             **kwargs,
         )
         return self.get_patrol_observations(
-            patrols_df, include_patrol_details=include_patrol_details, sub_page_size=sub_page_size, **kwargs
+            patrols_df,
+            include_patrol_details=include_patrol_details,
+            sub_page_size=sub_page_size,
+            filter=filter,
+            **kwargs,
         )
 
     def get_patrol_observations(
-        self, patrols_df: pd.DataFrame, include_patrol_details: bool = False, sub_page_size: int | None = None, **kwargs
+        self,
+        patrols_df: pd.DataFrame,
+        include_patrol_details: bool = False,
+        sub_page_size: int | None = None,
+        filter: int | None = None,
+        **kwargs,
     ) -> Relocations | pd.DataFrame:
         """
         Download observations for provided `patrols_df`.
@@ -1212,6 +1225,9 @@ class EarthRangerIO(ERClient):
            Whether to merge patrol details into dataframe
         sub_page_size: int | None
             Optionally set a specific sub_page_size for this request, instead of using the client default
+        filter: int | None
+            Exclusion-flag filter for the observations, as in `get_subject_observations`
+            (0 returns only clean observations).
         kwargs
            Additional parameters to pass to `get_subject_observations`.
 
@@ -1247,6 +1263,7 @@ class EarthRangerIO(ERClient):
                         since=patrol_start_time,
                         until=patrol_end_time,
                         sub_page_size=sub_page_size,
+                        filter=filter,
                         **kwargs,
                     )
                     if len(observation.gdf) > 0:

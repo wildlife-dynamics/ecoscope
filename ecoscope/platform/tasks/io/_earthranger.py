@@ -124,6 +124,15 @@ _EXCLUSION_FILTER_TO_INT: dict[str, int | None] = {
     "automatically_filtered": 2,
     "manually_and_automatically_filtered": 3,
 }
+# "clean" by default: the warehouse returns flagged observations unless told otherwise, and
+# the EarthRanger API returns clean ones only by its own default, so ask both explicitly.
+ExclusionFilterAnnotation = Annotated[
+    ExclusionFilter,
+    AdvancedField(
+        default="clean",
+        description="Filter observations based on exclusion flags.",
+    ),
+]
 PatrolStatusField = AdvancedField(
     default=["done"],
     title="Patrol Status",
@@ -573,6 +582,7 @@ def get_patrol_observations(
     raise_on_empty: RaiseOnEmptyAnnotation = True,
     sub_page_size: SubPageSizeAnnotation = 100,
     patrols_overlap_daterange: PatrolsOverlapDateRangeAnnotation = True,
+    filter: ExclusionFilterAnnotation = "clean",
 ) -> PatrolObservationsGDF | EmptyDataFrame:
     """Get observations for a patrol type from EarthRanger."""
     client = as_backends(client)
@@ -580,6 +590,7 @@ def get_patrol_observations(
 
     if status is None:
         status = ["done"]
+    filter_int = _EXCLUSION_FILTER_TO_INT[filter]
 
     if warehouse_client := client.warehouse:
         import geopandas as gpd  # type: ignore[import-untyped]
@@ -592,6 +603,7 @@ def get_patrol_observations(
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,
+            filter=filter_int,
         )
         patrol_obs_relocs = _sort_warehouse_relocations(gpd.GeoDataFrame.from_arrow(table))
     else:
@@ -603,6 +615,7 @@ def get_patrol_observations(
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,
+            filter=filter_int,
         )
         if isinstance(patrol_obs_relocs, Relocations):
             patrol_obs_relocs = patrol_obs_relocs.gdf
@@ -949,10 +962,13 @@ def get_patrol_observations_from_patrols_df(
     include_patrol_details: IncludePatrolDetailsAnnotation = True,
     raise_on_empty: RaiseOnEmptyAnnotation = True,
     sub_page_size: SubPageSizeAnnotation = 100,
+    filter: ExclusionFilterAnnotation = "clean",
 ) -> PatrolObservationsGDF | EmptyDataFrame:
     """Get observations for a patrol type from EarthRanger."""
     client = as_backends(client)
     from ecoscope.relocations import Relocations
+
+    filter_int = _EXCLUSION_FILTER_TO_INT[filter]
 
     if warehouse_client := client.warehouse:
         import geopandas as gpd  # type: ignore[import-untyped]
@@ -961,6 +977,7 @@ def get_patrol_observations_from_patrols_df(
             patrols_df=patrols_df,
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
+            filter=filter_int,
         )
         patrol_obs_relocs = _sort_warehouse_relocations(gpd.GeoDataFrame.from_arrow(table))
     else:
@@ -968,6 +985,7 @@ def get_patrol_observations_from_patrols_df(
             patrols_df=patrols_df,
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
+            filter=filter_int,
         )
         if isinstance(patrol_obs_relocs, Relocations):
             patrol_obs_relocs = patrol_obs_relocs.gdf

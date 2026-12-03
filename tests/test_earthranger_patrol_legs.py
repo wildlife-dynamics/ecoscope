@@ -183,3 +183,34 @@ def test_get_patrol_observations_requests_inactive_types_and_keeps_legs_of_unkno
     by_seg = gdf.groupby("patrol_segment_id")["patrol_type"].first()
     assert by_seg["seg-a"] == "pt1" and pd.isna(by_seg["seg-r"])
     assert gdf.loc[gdf["patrol_segment_id"] == "seg-a", "patrol_type__value"].iloc[0] == "foot"
+
+
+@pytest.mark.parametrize("filter_value", [None, 0, 3])
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_subject_observations")
+def test_get_patrol_observations_forwards_exclusion_filter(obs_mock, pt_mock, er_io, filter_value):
+    obs_mock.side_effect = _leg_observations
+    pt_mock.return_value = _leg_patrol_types()
+    patrols_df = _leg_patrols_df([_leg("seg-a"), _leg("seg-b")])
+
+    er_io.get_patrol_observations(patrols_df, filter=filter_value)
+
+    assert obs_mock.call_count == 2
+    assert all(c.kwargs["filter"] == filter_value for c in obs_mock.call_args_list)
+
+
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_observations")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrols")
+def test_get_patrol_observations_with_patrol_filter_sends_exclusion_filter_to_observations_only(
+    patrols_mock, obs_mock, er_io
+):
+    patrols_df = _leg_patrols_df([_leg("seg-a")])
+    patrols_mock.return_value = patrols_df
+
+    er_io.get_patrol_observations_with_patrol_filter(
+        since="2024-01-01T00:00:00+00:00", until="2024-01-02T00:00:00+00:00", filter=0
+    )
+
+    assert "filter" not in patrols_mock.call_args.kwargs
+    assert obs_mock.call_args.args == (patrols_df,)
+    assert obs_mock.call_args.kwargs["filter"] == 0

@@ -98,6 +98,7 @@ class EarthRangerClientProtocol(Protocol):
         include_patrol_details,
         sub_page_size,
         patrols_overlap_daterange,
+        filter,
     ) -> AnyGeoDataFrame: ...
 
     def get_patrol_events(
@@ -171,6 +172,7 @@ class EarthRangerClientProtocol(Protocol):
         patrols_df,
         include_patrol_details,
         sub_page_size,
+        filter,
     ) -> AnyGeoDataFrame: ...
 
     def get_event_type_display_names_from_events(
