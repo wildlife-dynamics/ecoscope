@@ -274,3 +274,102 @@ def test_classify_percentile(sample_df, percentile_levels, expected_values):
     )
 
     pd.testing.assert_frame_equal(test, sample_df)
+
+
+@pytest.mark.parametrize("scheme", ["equal_interval", "quantile", "natural_breaks", "fisher_jenks", "max_breaks"])
+def test_classify_leaves_missing_values_out(scheme):
+    values = [1.0, 2.0, 5.0, 8.0, 13.0, 21.0]
+    with_gaps = pd.DataFrame({"value": [1.0, np.nan, 2.0, 5.0, None, 8.0, 13.0, 21.0]})
+    without = pd.DataFrame({"value": values})
+
+    result = apply_classification(with_gaps, "value", scheme=scheme, k=3, label_ranges=True)
+    expected = apply_classification(without, "value", scheme=scheme, k=3, label_ranges=True)
+
+    classes = result["value_classified"]
+    assert classes[with_gaps["value"].isna()].isna().all()
+    assert classes.dropna().tolist() == expected["value_classified"].tolist()
+
+
+def test_classify_no_data_label():
+    df = pd.DataFrame({"value": [3.0, np.nan, 1.0, 2.0]})
+    result = apply_classification(df, "value", scheme="equal_interval", k=2, no_data_label="Unvisited")
+    assert result["value_classified"].tolist() == [3.0, "Unvisited", 2.0, 2.0]
+
+
+def test_classify_all_missing():
+    df = pd.DataFrame({"value": [np.nan, np.nan]})
+    assert apply_classification(df, "value", no_data_label="Unvisited")["value_classified"].tolist() == [
+        "Unvisited",
+        "Unvisited",
+    ]
+    assert apply_classification(df, "value")["value_classified"].isna().all()
+
+
+def test_classify_single_value_with_missing():
+    df = pd.DataFrame({"value": [4.0, np.nan, 4.0]})
+    result = apply_classification(df, "value", no_data_label="Unvisited")
+    assert result["value_classified"].tolist() == [4.0, "Unvisited", 4.0]
+
+
+def test_natural_breaks_is_repeatable_and_keeps_random_state():
+    # Few distinct values: unseeded k-means gave several different legends for this data.
+    df = pd.DataFrame({"value": [50, 60, 70, 80, 90, 100] * 20})
+    np.random.seed(123)
+    before = np.random.get_state()[1].copy()
+
+    legends = {
+        tuple(apply_classification(df.copy(), "value", scheme="natural_breaks", k=5)["value_classified"])
+        for _ in range(20)
+    }
+
+    assert len(legends) == 1
+    assert (np.random.get_state()[1] == before).all()
+
+
+def test_range_labels_when_the_smallest_value_is_a_break():
+    # With fewer distinct values than classes (e.g. patrol counts), the breaks are the values
+    # themselves, so the first break is the smallest value; its class is labelled with that
+    # value alone instead of failing the label count check.
+    df = pd.DataFrame({"value": [1, 1, 2, 3, 4]})
+    with pytest.warns(UserWarning, match="Not enough unique values"):
+        result = apply_classification(df, "value", scheme="natural_breaks", k=5, label_ranges=True, label_decimals=0)
+    assert result["value_classified"].tolist() == ["1", "1", "1 - 2", "2 - 3", "3 - 4"]
+
+
+@pytest.mark.parametrize("cmap", ["RdYlGn", ["#ff0000", "#ffff00", "#00ff00"]])
+def test_apply_colormap_range_labels_in_class_order(cmap):
+    # Rows in an order that puts the highest class first: colours still run low to high.
+    labels = ["10.0 - 20.0", "1.0 - 2.0", "2.0 - 10.0", "10.0 - 20.0"]
+    df = pd.DataFrame({"bins": labels})
+    apply_color_map(df, "bins", cmap, output_column_name="colors")
+
+    ordered = pd.DataFrame({"bins": ["1.0 - 2.0", "2.0 - 10.0", "10.0 - 20.0"]})
+    apply_color_map(ordered, "bins", cmap, output_column_name="colors")
+    expected = dict(zip(ordered["bins"], ordered["colors"]))
+
+    assert [tuple(c) for c in df["colors"]] == [tuple(expected[label]) for label in labels]
+
+
+def test_apply_colormap_no_data_value():
+    df = pd.DataFrame({"bins": ["Unvisited", "1.0 - 2.0", "2.0 - 3.0", None]})
+    apply_color_map(
+        df,
+        "bins",
+        ["#ff0000", "#00ff00"],
+        output_column_name="colors",
+        no_data_value="Unvisited",
+        no_data_color="#bdbdbd",
+    )
+    assert df["colors"].tolist() == [(189, 189, 189, 255), (255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 0, 0)]
+
+
+def test_apply_colormap_no_data_value_defaults_to_transparent():
+    df = pd.DataFrame({"bins": ["Unvisited", "1.0 - 2.0"]})
+    apply_color_map(df, "bins", "viridis", output_column_name="colors", no_data_value="Unvisited")
+    assert df["colors"].iloc[0] == (0, 0, 0, 0)
+
+
+def test_apply_colormap_categories_keep_first_seen_order():
+    df = pd.DataFrame({"value": ["B", "A", "C"]})
+    apply_color_map(df, "value", ["#ff0000", "#00ff00", "#0000ff"], output_column_name="colors")
+    assert df["colors"].tolist() == [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)]

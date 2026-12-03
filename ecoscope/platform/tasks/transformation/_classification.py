@@ -92,6 +92,14 @@ def apply_classification(
         ClassificationArgs,
         Field(description="Classification scheme and its arguments."),
     ] = SharedArgs(),
+    no_data_label: Annotated[
+        str | SkipJsonSchema[None],
+        AdvancedField(
+            default=None,
+            description="Class for rows with no value, e.g. 'Unvisited' for grid cells nobody patrolled. "
+            "Leave empty to leave those rows unclassified.",
+        ),
+    ] = None,
 ) -> AnyDataFrame:
     """
     Classifies a dataframe column using specified classification scheme.
@@ -124,6 +132,11 @@ def apply_classification(
 
             For more information, see https://pysal.org/mapclassify/api.html
 
+        no_data_label (str): Class for rows with no value (NaN or None). They are left out when
+            the breaks are worked out. Defaults to None, which leaves them empty.
+
+    Natural breaks is seeded, so the same data always gives the same classes.
+
     Returns:
         The input dataframe with a classification column appended.
     """
@@ -137,6 +150,7 @@ def apply_classification(
         output_column_name=output_column_name,
         **classification_options.model_dump(exclude_none=True),  # type: ignore[union-attr]
         **label_options.model_dump(exclude_none=True),
+        no_data_label=no_data_label,
     )
 
 
@@ -155,6 +169,21 @@ def apply_color_map(
         str | SkipJsonSchema[None],
         Field(description="The dataframe column that will contain the color values."),
     ] = None,
+    no_data_value: Annotated[
+        str | SkipJsonSchema[None],
+        AdvancedField(
+            default=None,
+            description="A value marking rows with no data, e.g. the classification's no-data label. "
+            "It is left out of the colour ramp and gets the no-data colour.",
+        ),
+    ] = None,
+    no_data_color: Annotated[
+        str | SkipJsonSchema[None],
+        AdvancedField(
+            default=None,
+            description="Hex colour for the no-data value, e.g. '#bdbdbd'. Leave empty for transparent.",
+        ),
+    ] = None,
 ) -> AnyDataFrame:
     """
     Adds a color column to the dataframe based on the categorical values in the specified column.
@@ -165,6 +194,10 @@ def apply_color_map(
     colormap (str): Either a named mpl.colormap or a list of string hex values.
     output_column_name (str): The dataframe column that will contain the classification.
             Defaults to "<input_column_name>_colormap"
+    no_data_value (str): A value marking rows with no data; it gets `no_data_color` and no ramp colour.
+    no_data_color (str): Hex colour for `no_data_value`. Defaults to transparent.
+
+    Class labels from `apply_classification` take ramp colours from the lowest class to the highest.
 
     Returns:
     pd.DataFrame: The dataframe with an additional color column.
@@ -178,6 +211,8 @@ def apply_color_map(
         input_column_name=input_column_name,
         cmap=colormap,
         output_column_name=output_column_name,
+        no_data_value=no_data_value,
+        no_data_color=no_data_color,
     )
 
 
