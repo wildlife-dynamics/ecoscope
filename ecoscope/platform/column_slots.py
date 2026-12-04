@@ -1,0 +1,94 @@
+import re
+from typing import Literal
+
+from pydantic import BaseModel, field_validator, model_validator
+
+from ecoscope.platform.column_roles import ColumnDescription, GeometryType, Kind, Role, Unit, default_label
+
+
+class ColumnSlot(BaseModel):
+    slot: str
+    kind: Kind
+    role: Role | None = None
+    geometry_type: GeometryType | None = None
+    # A slot that reads a measurement in one unit; a column in another unit does not fit.
+    unit: Unit | None = None
+    optional: bool = False
+    default: str | None = None
+    label: str | None = None
+
+    @field_validator("slot")
+    @classmethod
+    def _slot_is_identifier(cls, value: str) -> str:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", value):
+            raise ValueError(f"slot name {value!r} must match [a-z][a-z0-9_]*")
+        return value
+
+    @model_validator(mode="after")
+    def _fill_label(self) -> "ColumnSlot":
+        if self.label is None:
+            self.label = default_label(self.slot)
+        return self
+
+
+class SlotProblem(BaseModel):
+    slot: str
+    code: Literal["slot_unfilled", "slot_ambiguous", "column_missing", "column_unfit"]
+    candidates: list[str] = []
+
+
+def column_fits(slot: ColumnSlot, column: ColumnDescription) -> bool:
+    return (
+        column.kind == slot.kind
+        and (slot.role is None or slot.role == column.role)
+        and (slot.geometry_type is None or slot.geometry_type == column.geometry_type)
+        and (slot.unit is None or slot.unit == column.unit)
+    )
+
+
+def resolve_slots(
+    slots: list[ColumnSlot], columns: list[ColumnDescription], chosen: dict[str, str]
+) -> tuple[dict[str, str], list[SlotProblem]]:
+    """Bind each slot to a column, and report the slots that cannot be bound.
+
+    Explicit choices are claimed first, in slot order. Each other slot then takes, in
+    slot order, its default if it fits, else the only column that fits. A column is
+    bound to one slot at most. Resolved slots and problems are listed in slot order.
+    """
+    by_name = {column.name: column for column in columns}
+    outcome: dict[str, str | SlotProblem] = {}
+    used: set[str] = set()
+
+    def candidates(slot: ColumnSlot) -> list[str]:
+        return [c.name for c in columns if c.name not in used and column_fits(slot, c)]
+
+    for slot in slots:
+        picked = chosen.get(slot.slot)
+        if picked is None:
+            continue
+        fitting = candidates(slot)
+        if picked not in by_name:
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code="column_missing", candidates=fitting)
+        elif picked not in fitting:
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code="column_unfit", candidates=fitting)
+        else:
+            outcome[slot.slot] = picked
+            used.add(picked)
+    for slot in slots:
+        if slot.slot in outcome:
+            continue
+        fitting = candidates(slot)
+        if slot.default is not None and slot.default in fitting:
+            outcome[slot.slot] = slot.default
+        elif len(fitting) == 1:
+            outcome[slot.slot] = fitting[0]
+        elif not slot.optional:
+            code = "slot_ambiguous" if fitting else "slot_unfilled"
+            outcome[slot.slot] = SlotProblem(slot=slot.slot, code=code, candidates=fitting)
+            continue
+        else:
+            continue
+        used.add(outcome[slot.slot])  # type: ignore[arg-type]
+    resolved = {s.slot: v for s in slots if isinstance(v := outcome.get(s.slot), str)}
+    problems = [v for s in slots if isinstance(v := outcome.get(s.slot), SlotProblem)]
+    return resolved, problems

@@ -85,3 +85,29 @@ def add_patrol_type_display_from_legs(
         for slug, current in zip(df["patrol_type__value"], df["patrol_type"])
     ]
     return cast(AnyDataFrame, df)
+
+
+@register()
+def add_patrol_subject_ids(
+    df: Annotated[
+        AnyDataFrame, Field(description="Track, event or leg frame with a `patrol_segment_id` column.", exclude=True)
+    ],
+    patrols_df: Annotated[
+        AnyDataFrame, Field(description="Patrols frame with `patrol_segments`, as read by `get_patrols`.")
+    ],
+) -> Annotated[AnyDataFrame, Field(description="The frame with `patrol_subject_id` added.")]:
+    """Add `patrol_subject_id`, the `leader.id` of each row's patrol segment, by `patrol_segment_id`.
+    Rows whose segment is not found or has no leader, and every row when the frame has no
+    `patrol_segment_id` column, get null. Row count, order and index are preserved.
+    """
+    leaders = {
+        segment.get("id"): (segment.get("leader") or {}).get("id")
+        for segments in patrols_df.get("patrol_segments", [])
+        if isinstance(segments, (list, tuple, np.ndarray))
+        for segment in segments
+        if isinstance(segment, dict)
+    }
+    df = df.copy()
+    segment_ids = df["patrol_segment_id"] if "patrol_segment_id" in df.columns else pd.Series(None, index=df.index)
+    df["patrol_subject_id"] = [leaders.get(s) if isinstance(s, str) else None for s in segment_ids]
+    return cast(AnyDataFrame, df)

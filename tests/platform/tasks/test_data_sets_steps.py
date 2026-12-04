@@ -4,7 +4,7 @@ import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 from ecoscope.platform.tasks.data_sets import apply_processing_steps, processing_step_schemas
 from ecoscope.platform.tasks.data_sets._steps import STEP_TASKS, ProcessingStep
@@ -46,19 +46,19 @@ def test_no_steps_returns_frame_and_writes_source_preview(tmp_path, events):
     assert len(written["steps"]) == 1
     source = written["steps"][0]
     assert source["rows"] == 5
-    assert source["columns"] == [
-        {"name": "event_type", "type": "text", "values": ["carcass", "sighting", "snare"]},
-        {"name": "time", "type": "date"},
-        {"name": "dist_meters", "type": "number"},
-        {"name": "is_collected", "type": "boolean", "values": ["false", "true"]},
-        {"name": "geometry", "type": "geometry"},
+    assert [{k: c[k] for k in ("name", "kind", "values") if k in c} for c in source["columns"]] == [
+        {"name": "event_type", "kind": "text"},
+        {"name": "time", "kind": "time"},
+        {"name": "dist_meters", "kind": "number"},
+        {"name": "is_collected", "kind": "boolean", "values": ["false", "true"]},
+        {"name": "geometry", "kind": "geometry"},
     ]
     assert source["sample"][0] == {
         "event_type": "carcass",
         "time": "2025-01-06T08:00:00+00:00",
         "dist_meters": 100.0,
         "is_collected": True,
-        "geometry": None,
+        "geometry": "POINT (36.8 -1.3)",
     }
     assert source["sample"][3]["dist_meters"] is None and source["sample"][4]["event_type"] is None
 
@@ -98,8 +98,8 @@ def test_summary_by_month_and_group(tmp_path, events):
     ]
     written = preview(tmp_path)
     assert [s["rows"] for s in written["steps"]] == [5, 4, 4, 3]
-    assert [(c["name"], c["type"]) for c in written["steps"][3]["columns"]] == [
-        ("TemporalGrouper_%Y-%m", "text"),
+    assert [(c["name"], c["kind"]) for c in written["steps"][3]["columns"]] == [
+        ("TemporalGrouper_%Y-%m", "category"),
         ("event_type", "text"),
         ("events", "number"),
         ("distance", "number"),
@@ -111,9 +111,10 @@ def test_index_levels_a_step_adds_are_previewed_and_returned_as_columns(tmp_path
     assert isinstance(result, gpd.GeoDataFrame)
     assert list(result.columns) == ["TemporalGrouper_%Y", *events.columns]
     assert result.index.names == [None]
-    assert preview(tmp_path)["steps"][1]["columns"][0] == {
+    first = preview(tmp_path)["steps"][1]["columns"][0]
+    assert {k: first[k] for k in ("name", "kind", "values")} == {
         "name": "TemporalGrouper_%Y",
-        "type": "text",
+        "kind": "category",
         "values": ["2025"],
     }
 
@@ -149,7 +150,7 @@ def test_summary_without_groups_gives_one_row_and_drops_geometry(tmp_path, event
     )
     assert type(result) is pd.DataFrame
     assert result.to_dict("records") == [{"types": 3.0, "furthest": 250.5}]
-    assert all(c["type"] != "geometry" for c in preview(tmp_path)["steps"][1]["columns"])
+    assert all(c["kind"] != "geometry" for c in preview(tmp_path)["steps"][1]["columns"])
 
 
 def test_steps_chain_through_other_tasks(tmp_path, events):
@@ -212,7 +213,7 @@ def test_task_error_is_recorded_with_its_step_and_task(tmp_path, events):
     assert preview(tmp_path)["steps"][-1]["error"] == message
 
 
-def test_table_without_rows_goes_through_unchanged(tmp_path, events):
+def test_table_without_rows_takes_the_columns_of_its_steps(tmp_path, events):
     steps = [
         step("filter_df", column_name="event_type", op="equal", value="snare"),
         step(
@@ -222,13 +223,13 @@ def test_table_without_rows_goes_through_unchanged(tmp_path, events):
         ),
     ]
     result = apply(events.iloc[0:0], tmp_path, *steps)
-    assert len(result) == 0 and list(result.columns) == list(events.columns)
+    assert len(result) == 0 and list(result.columns) == ["event_type", "events"]
     written = preview(tmp_path)
     assert [s["rows"] for s in written["steps"]] == [0, 0, 0]
     assert all(s["sample"] == [] for s in written["steps"])
 
     result = apply(events, tmp_path, step("filter_df", column_name="event_type", op="equal", value="none"), steps[1])
-    assert len(result) == 0 and list(result.columns) == list(events.columns)
+    assert len(result) == 0 and list(result.columns) == ["event_type", "events"]
 
 
 def test_table_without_rows_still_has_its_steps_validated(tmp_path, events):
@@ -357,7 +358,11 @@ def test_steps_form_schema_is_a_plain_array_of_objects():
     assert not {"anyOf", "oneOf", "discriminator"} & set(keys(rest))
 
 
-def test_preview_values_only_for_low_cardinality_text(tmp_path):
+def _described(name, kind):
+    return {"name": name, "kind": kind, "label": name, "source": "builtin"}
+
+
+def test_preview_values_only_for_category_columns_of_up_to_fifty_values(tmp_path):
     df = pd.DataFrame(
         {
             "fifty": [f"v{i:02d}" for i in range(50)] + ["v00"],
@@ -365,11 +370,41 @@ def test_preview_values_only_for_low_cardinality_text(tmp_path):
             "number": range(51),
         }
     )
-    apply(df, tmp_path)
+    columns = [_described("fifty", "category"), _described("fifty_one", "category")]
+    apply_processing_steps(df=df, table_id="events", root_path=str(tmp_path), columns=columns)
     columns = {c["name"]: c for c in preview(tmp_path)["steps"][0]["columns"]}
     assert columns["fifty"]["values"] == [f"v{i:02d}" for i in range(50)]
     assert "values" not in columns["fifty_one"]
     assert "values" not in columns["number"]
+
+
+def test_preview_values_never_for_id_text_or_undescribed_columns(tmp_path):
+    df = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "note": ["x", "y"],
+            "loose": ["p", "q"],
+            "state": ["new", "active"],
+            "tags": [["b", "a"], ["c"]],
+            "flag": [True, False],
+        }
+    )
+    columns = [
+        _described("id", "id"),
+        _described("note", "text"),
+        _described("state", "category"),
+        _described("tags", "multi_category"),
+    ]
+    apply_processing_steps(df=df, table_id="events", root_path=str(tmp_path), columns=columns)
+    values = {c["name"]: c.get("values") for c in preview(tmp_path)["steps"][0]["columns"]}
+    assert values == {
+        "id": None,
+        "note": None,
+        "loose": None,
+        "state": ["active", "new"],
+        "tags": ["a", "b", "c"],
+        "flag": ["false", "true"],
+    }
 
 
 def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
@@ -394,10 +429,10 @@ def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
     assert "NaN" not in text and "Infinity" not in text
     source = json.loads(text)["steps"][0]
     assert source["rows"] == n and len(source["sample"]) == 100
-    assert {c["name"]: c["type"] for c in source["columns"]} == {
+    assert {c["name"]: c["kind"] for c in source["columns"]} == {
         "name": "text",
-        "time": "date",
-        "naive": "date",
+        "time": "time",
+        "naive": "time",
         "value": "number",
         "whole": "number",
         "details": "other",
@@ -417,10 +452,10 @@ def test_preview_sample_capped_at_100_and_json_safe(tmp_path):
         "mixed": 1,
         "delta": "0 days 00:00:00",
         "category": "a",
-        "geometry": None,
+        "geometry": "POINT (0 0)",
     }
-    assert second["value"] is None and second["details"] is None and second["mixed"] == "one"
-    assert third["value"] == 1.5 and third["details"] is None and third["mixed"] == 2.5
+    assert second["value"] is None and second["details"] == "1, 2" and second["mixed"] == "one"
+    assert third["value"] == 1.5 and third["details"] == "1, 2" and third["mixed"] == 2.5
 
 
 def test_unusable_table_id_is_refused_before_writing(tmp_path, events):
@@ -460,6 +495,20 @@ def test_preview_leaves_out_a_cell_that_holds_an_array(tmp_path):
     assert preview(tmp_path)["steps"][0]["sample"] == [{"a": None, "n": 1}, {"a": None, "n": 2}]
 
 
+def test_preview_joins_lists_of_names_and_summarizes_shapes(tmp_path):
+    frame = gpd.GeoDataFrame(
+        {"patrol_member_names": [["Crescent 2", "Crescent 1"], [], np.array(["Ecoscope Leg Vehicle"])]},
+        geometry=[LineString([(0, 0), (1, 1), (2, 2)]), Point(-123.456789, 47.812346), None],
+        crs="EPSG:4326",
+    )
+    apply(frame, tmp_path)
+    assert preview(tmp_path)["steps"][0]["sample"] == [
+        {"patrol_member_names": "Crescent 2, Crescent 1", "geometry": "LineString · 3 points"},
+        {"patrol_member_names": None, "geometry": "POINT (-123.45679 47.81235)"},
+        {"patrol_member_names": "Ecoscope Leg Vehicle", "geometry": None},
+    ]
+
+
 def test_apply_processing_steps_is_registered_no_cache():
     from wt_registry import get_registry
 
@@ -484,3 +533,176 @@ def test_filter_step_operands_are_text_boxes_in_the_schema():
     properties = processing_step_schemas()["filter_df"]["properties"]
     assert properties["value"]["type"] == "string"
     assert properties["values"]["items"] == {"type": "string"}
+
+
+SPECIES = {
+    "name": "Species",
+    "kind": "category",
+    "label": "Species",
+    "key": "species",
+    "source": "earthranger",
+    "options": [{"value": "Lion", "raw": "lion"}, {"value": "Leopard", "raw": "leopard"}],
+}
+
+
+def test_preview_columns_carry_roles_after_each_step(tmp_path):
+    df = pd.DataFrame({"Species": ["Lion", "Lion"], "n": [1, 2]})
+    apply_processing_steps(
+        df=df,
+        table_id="events",
+        root_path=str(tmp_path),
+        columns=[SPECIES],
+        steps=[step("map_columns", rename_columns={"Species": "Animal"})],
+    )
+    source, renamed = preview(tmp_path)["steps"]
+    first = source["columns"][0]
+    assert (first["name"], first["kind"], first["key"]) == ("Species", "category", "species")
+    assert "type" not in first
+    assert [o["value"] for o in first["options"]] == ["Lion", "Leopard"]
+    assert source["columns"][1]["kind"] == "number" and source["columns"][1]["source"] == "inferred"
+    assert (renamed["columns"][0]["name"], renamed["columns"][0]["kind"]) == ("Animal", "category")
+
+
+def test_preview_without_declared_columns_still_describes_every_column(tmp_path):
+    apply_processing_steps(df=pd.DataFrame({"n": [1]}), table_id="t", root_path=str(tmp_path))
+    column = preview(tmp_path, "t")["steps"][0]["columns"][0]
+    assert (column["kind"], column["source"], column["label"]) == ("number", "inferred", "N")
+
+
+def test_failed_step_keeps_the_roles_of_the_steps_before_it(tmp_path):
+    df = pd.DataFrame({"Species": ["Lion"]})
+    with pytest.raises(ValueError, match="step 1"):
+        apply_processing_steps(
+            df=df, table_id="t", root_path=str(tmp_path), columns=[SPECIES], steps=[step("no_such_task")]
+        )
+    source, failed = preview(tmp_path, "t")["steps"]
+    assert source["columns"][0]["kind"] == "category" and failed["columns"] == []
+
+
+def test_columns_is_not_in_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    assert "columns" not in jsonschema_from_task_func(apply_processing_steps)["properties"]
+
+
+EVENT_TYPE = {"name": "event_type", "kind": "category", "label": "Event type", "key": "event_type", "source": "builtin"}
+DIST = {"name": "dist_meters", "kind": "number", "role": "distance", "unit": "m", "label": "Dist", "source": "builtin"}
+RENAME_THEN_SUMMARIZE = [
+    step("map_columns", rename_columns={"event_type": "kind"}),
+    step(
+        "summarize_df",
+        groupby_cols=["kind"],
+        summary_params=[
+            {"display_name": "n", "aggregator": "count", "column": "dist_meters"},
+            {"display_name": "total", "aggregator": "sum", "column": "dist_meters"},
+        ],
+    ),
+]
+
+
+def _shape(described):
+    return [(c.name, c.kind, c.role, c.key) for c in described]
+
+
+def test_table_without_rows_has_the_columns_its_steps_give(tmp_path, events):
+    from ecoscope.platform.tasks.data_sets._steps import run_steps
+
+    full, full_described = run_steps(events, "full", str(tmp_path), RENAME_THEN_SUMMARIZE, [EVENT_TYPE, DIST])
+    empty, described = run_steps(events.iloc[0:0], "empty", str(tmp_path), RENAME_THEN_SUMMARIZE, [EVENT_TYPE, DIST])
+    assert list(empty.columns) == list(full.columns) == ["kind", "n", "total"]
+    assert len(empty) == 0 and not isinstance(empty, gpd.GeoDataFrame)
+    assert [str(t) for t in empty.dtypes] == ["object", "float64", "float64"]
+    assert _shape(described) == _shape(full_described)
+    written = json.loads(json.dumps(preview(tmp_path, "empty"), allow_nan=False))
+    assert [s["rows"] for s in written["steps"]] == [0, 0, 0]
+    assert all(s["sample"] == [] for s in written["steps"])
+    assert [[c["name"] for c in s["columns"]] for s in written["steps"]] == [
+        ["event_type", "time", "dist_meters", "is_collected", "geometry"],
+        ["kind", "time", "dist_meters", "is_collected", "geometry"],
+        ["kind", "n", "total"],
+    ]
+    assert written["steps"][2]["columns"][2]["role"] == "distance"
+
+
+def test_table_without_rows_gets_its_time_buckets(tmp_path, events):
+    steps = [
+        step("add_temporal_index", time_col="time", groupers=[{"temporal_index": "%Y-%m"}]),
+        step(
+            "summarize_df",
+            groupby_cols=["TemporalGrouper_%Y-%m"],
+            summary_params=[{"display_name": "n", "aggregator": "count", "column": "time"}],
+        ),
+    ]
+    result = apply(events.iloc[0:0], tmp_path, *steps)
+    assert list(result.columns) == ["TemporalGrouper_%Y-%m", "n"] and len(result) == 0
+    bucket = preview(tmp_path)["steps"][-1]["columns"][0]
+    assert (bucket["name"], bucket["kind"], bucket["role"]) == ("TemporalGrouper_%Y-%m", "category", "time_bucket")
+
+
+def test_table_without_rows_keeps_typed_empty_columns_and_its_geometry(tmp_path, events):
+    result = apply(events.iloc[0:0], tmp_path, step("map_columns", drop_columns=["is_collected"]))
+    assert isinstance(result, gpd.GeoDataFrame) and result.geometry.name == "geometry"
+    assert result.crs == "EPSG:4326"
+    assert {str(k): str(t) for k, t in result.dtypes.items()} == {
+        "event_type": "object",
+        "time": "datetime64[ns, UTC]",
+        "dist_meters": "float64",
+        "geometry": "geometry",
+    }
+
+
+def test_skipped_table_with_a_table_type_starts_from_its_builtin_columns(tmp_path):
+    from wt_task import SKIP_SENTINEL, task
+
+    from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+
+    result = (
+        task(apply_processing_steps)
+        .validate()
+        .call(
+            df=SKIP_SENTINEL,
+            table_id="events",
+            root_path=str(tmp_path),
+            table_type="patrol_events",
+            steps=[
+                step(
+                    "summarize_df",
+                    groupby_cols=["event_type"],
+                    summary_params=[{"display_name": "n", "aggregator": "count", "column": "id"}],
+                )
+            ],
+        )
+    )
+    assert list(result.columns) == ["event_type", "n"] and len(result) == 0
+    source, summarized = preview(tmp_path)["steps"]
+    assert [c["name"] for c in source["columns"]] == [c.name for c in BUILTIN_COLUMNS["patrol_events"]]
+    assert summarized["columns"][0]["role"] == "event_type" and summarized["rows"] == 0
+
+
+def test_skipped_table_with_a_table_type_keeps_declared_columns_and_the_shared_builtins(tmp_path):
+    from ecoscope.platform.column_roles import BUILTIN_COLUMNS
+    from ecoscope.platform.tasks.data_sets._steps import run_steps
+
+    before = [c.model_copy(deep=True) for c in BUILTIN_COLUMNS["events"]]
+    extra = {"name": "extra", "kind": "number", "label": "Extra", "source": "earthranger"}
+    relabelled = {**EVENT_TYPE, "label": "Kind of event"}
+    frame, described = run_steps(
+        pd.DataFrame(),
+        "events",
+        str(tmp_path),
+        [step("map_columns", rename_columns={"event_type": "kind"})],
+        [relabelled, extra],
+        table_type="events",
+    )
+    names = [c.name for c in BUILTIN_COLUMNS["events"]]
+    assert list(frame.columns) == [*["kind" if n == "event_type" else n for n in names], "extra"]
+    assert BUILTIN_COLUMNS["events"] == before
+
+
+def test_table_type_is_not_in_the_form_schema():
+    from wt_registry.jsonschema import jsonschema_from_task_func
+
+    schema = jsonschema_from_task_func(apply_processing_steps)
+    assert "table_type" not in schema["properties"]
+    assert schema["required"] == ["df", "table_id", "root_path"]
+    assert schema.get("$defs", {}) == {}

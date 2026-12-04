@@ -1,0 +1,28 @@
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from ecoscope.platform.column_roles import ColumnDescription
+from ecoscope.platform.column_slots import ColumnSlot, resolve_slots
+
+CASES = json.loads((Path(__file__).parent / "data" / "slot_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_resolve_slots_matches_shared_cases(case):
+    slots = [ColumnSlot(**s) for s in case["slots"]]
+    columns = [ColumnDescription(label=c["name"], source="inferred", **c) for c in case["columns"]]
+    resolved, problems = resolve_slots(slots, columns, case["chosen"])
+    assert resolved == case["resolved"]
+    assert [p.model_dump() for p in problems] == case["problems"]
+
+
+def test_label_defaults_from_the_slot_name():
+    assert ColumnSlot(slot="sum_value", kind="number").label == "Sum value"
+
+
+def test_slot_name_must_be_a_plain_identifier():
+    with pytest.raises(ValidationError):
+        ColumnSlot(slot="Bad Name", kind="number")

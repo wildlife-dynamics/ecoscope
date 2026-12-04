@@ -8,7 +8,7 @@ import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 import pyarrow as pa  # type: ignore[import-untyped]
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, SerializerFunctionWrapHandler, field_serializer, model_serializer, model_validator
 
 from ecoscope.platform.annotations import CacheableModel
 from ecoscope.platform.codecs import (
@@ -19,6 +19,7 @@ from ecoscope.platform.codecs import (
     object_series,
     tree_columns,
 )
+from ecoscope.platform.column_roles import ColumnDescription
 from ecoscope.platform.serde import _get_path, _persist_bytes
 
 MANIFEST_FILENAME = "data_sets/manifest.json"
@@ -59,6 +60,19 @@ class DataSetTable(BaseModel):
     path: str
     rows: int
     schema_version: str
+    columns: list[ColumnDescription] = []
+    name: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_name(self, handler: SerializerFunctionWrapHandler) -> dict:
+        data = handler(self)
+        if data.get("name") is None:
+            data.pop("name", None)
+        return data
+
+    @field_serializer("columns")
+    def _drop_unset_fields(self, columns: list[ColumnDescription]) -> list[dict]:
+        return [c.model_dump(exclude_none=True) for c in columns]
 
 
 class DataSetManifest(BaseModel, CacheableModel):
@@ -308,15 +322,13 @@ def write_table(table: pa.Table, root_path: str, table_id: str) -> tuple[str, in
     return read_path, table.num_rows
 
 
-def read_table(root_path: str, table_type: str, schema_version: str, path: str) -> pa.Table:
-    """Read and validate one table; `path` is its manifest entry's, relative to the root."""
+def read_table(root_path: str, path: str) -> pa.Table:
+    """Read one table; `path` is its manifest entry's, relative to the root."""
     if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
-        raise DataSetSchemaError(f"{table_type}: table path {path!r} leaves the data set root")
+        raise DataSetSchemaError(f"table path {path!r} leaves the data set root")
     write_path, _ = _get_path(root_path, path)
     try:
         data = write_path.read_bytes()
     except FileNotFoundError as e:
-        raise DataSetSchemaError(f"{table_type}: no table file {path} at {root_path!r}") from e
-    table = pa.ipc.open_file(pa.BufferReader(data)).read_all()
-    validate_table(table, table_type, schema_version)
-    return table
+        raise DataSetSchemaError(f"no table file {path} at {root_path!r}") from e
+    return pa.ipc.open_file(pa.BufferReader(data)).read_all()

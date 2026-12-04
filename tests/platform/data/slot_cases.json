@@ -1,0 +1,877 @@
+[
+  {
+    "name": "only fitting column is taken",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      },
+      {
+        "name": "s",
+        "kind": "text"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "value": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "default wins among several",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number",
+        "default": "total"
+      }
+    ],
+    "columns": [
+      {
+        "name": "count",
+        "kind": "number"
+      },
+      {
+        "name": "total",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "value": "total"
+    },
+    "problems": []
+  },
+  {
+    "name": "several fit and no default is ambiguous",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "b",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "value",
+        "code": "slot_ambiguous",
+        "candidates": [
+          "a",
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nothing fits is unfilled",
+    "slots": [
+      {
+        "slot": "shape",
+        "kind": "geometry",
+        "geometry_type": "point"
+      }
+    ],
+    "columns": [
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "line"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "shape",
+        "code": "slot_unfilled",
+        "candidates": []
+      }
+    ]
+  },
+  {
+    "name": "optional slot stays empty without a problem",
+    "slots": [
+      {
+        "slot": "sum",
+        "kind": "number",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "s",
+        "kind": "text"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": []
+  },
+  {
+    "name": "optional ambiguous slot stays empty without a problem",
+    "slots": [
+      {
+        "slot": "sum",
+        "kind": "number",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "b",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": []
+  },
+  {
+    "name": "chosen column is used",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "b",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "value": "b"
+    },
+    "resolved": {
+      "value": "b"
+    },
+    "problems": []
+  },
+  {
+    "name": "chosen column that is gone",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "value": "gone"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "value",
+        "code": "column_missing",
+        "candidates": [
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "chosen column that does not fit",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "s",
+        "kind": "text"
+      }
+    ],
+    "chosen": {
+      "value": "s"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "value",
+        "code": "column_unfit",
+        "candidates": [
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "role must match when the slot names one",
+    "slots": [
+      {
+        "slot": "dist",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      },
+      {
+        "name": "d",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "dist": "d"
+    },
+    "problems": []
+  },
+  {
+    "name": "a column without the role does not fit",
+    "slots": [
+      {
+        "slot": "dist",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "dist",
+        "code": "slot_unfilled",
+        "candidates": []
+      }
+    ]
+  },
+  {
+    "name": "a column fills one slot only",
+    "slots": [
+      {
+        "slot": "start",
+        "kind": "time"
+      },
+      {
+        "slot": "end",
+        "kind": "time"
+      }
+    ],
+    "columns": [
+      {
+        "name": "t",
+        "kind": "time"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "start": "t"
+    },
+    "problems": [
+      {
+        "slot": "end",
+        "code": "slot_unfilled",
+        "candidates": []
+      }
+    ]
+  },
+  {
+    "name": "defaults keep two same-kind slots apart",
+    "slots": [
+      {
+        "slot": "start",
+        "kind": "time",
+        "default": "segment_start"
+      },
+      {
+        "slot": "end",
+        "kind": "time",
+        "default": "segment_end"
+      }
+    ],
+    "columns": [
+      {
+        "name": "segment_end",
+        "kind": "time"
+      },
+      {
+        "name": "segment_start",
+        "kind": "time"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "start": "segment_start",
+      "end": "segment_end"
+    },
+    "problems": []
+  },
+  {
+    "name": "a default that is absent falls back to the only fit",
+    "slots": [
+      {
+        "slot": "start",
+        "kind": "time",
+        "default": "segment_start"
+      }
+    ],
+    "columns": [
+      {
+        "name": "began",
+        "kind": "time"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "start": "began"
+    },
+    "problems": []
+  },
+  {
+    "name": "geometry type must match when the slot names one",
+    "slots": [
+      {
+        "slot": "shape",
+        "kind": "geometry",
+        "geometry_type": "polygon"
+      }
+    ],
+    "columns": [
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "polygon"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "shape": "geometry"
+    },
+    "problems": []
+  },
+  {
+    "name": "no slots resolves to nothing",
+    "slots": [],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": []
+  },
+  {
+    "name": "a chosen column already used by an earlier slot",
+    "slots": [
+      {
+        "slot": "first",
+        "kind": "number"
+      },
+      {
+        "slot": "second",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "b",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "first": "a",
+      "second": "a"
+    },
+    "resolved": {
+      "first": "a"
+    },
+    "problems": [
+      {
+        "slot": "second",
+        "code": "column_unfit",
+        "candidates": [
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a chosen column wins over the default",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number",
+        "default": "total"
+      }
+    ],
+    "columns": [
+      {
+        "name": "count",
+        "kind": "number"
+      },
+      {
+        "name": "total",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "value": "count"
+    },
+    "resolved": {
+      "value": "count"
+    },
+    "problems": []
+  },
+  {
+    "name": "an optional slot with exactly one fit is filled",
+    "slots": [
+      {
+        "slot": "sum",
+        "kind": "number",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      },
+      {
+        "name": "s",
+        "kind": "text"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "sum": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "candidates keep table order",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "b",
+        "kind": "number"
+      },
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "c",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "value",
+        "code": "slot_ambiguous",
+        "candidates": [
+          "b",
+          "a",
+          "c"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a default already used by an earlier slot is skipped",
+    "slots": [
+      {
+        "slot": "first",
+        "kind": "number",
+        "default": "total"
+      },
+      {
+        "slot": "second",
+        "kind": "number",
+        "default": "total"
+      }
+    ],
+    "columns": [
+      {
+        "name": "total",
+        "kind": "number"
+      },
+      {
+        "name": "other",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "first": "total",
+      "second": "other"
+    },
+    "problems": []
+  },
+  {
+    "name": "a default that does not fit is skipped",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number",
+        "default": "label"
+      }
+    ],
+    "columns": [
+      {
+        "name": "label",
+        "kind": "text"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "value": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "a failed choice does not use up a column",
+    "slots": [
+      {
+        "slot": "first",
+        "kind": "number"
+      },
+      {
+        "slot": "second",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "first": "gone"
+    },
+    "resolved": {
+      "second": "a"
+    },
+    "problems": [
+      {
+        "slot": "first",
+        "code": "column_missing",
+        "candidates": [
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a bad choice on an optional slot is still a problem",
+    "slots": [
+      {
+        "slot": "sum",
+        "kind": "number",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      },
+      {
+        "name": "s",
+        "kind": "text"
+      }
+    ],
+    "chosen": {
+      "sum": "s"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "sum",
+        "code": "column_unfit",
+        "candidates": [
+          "n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a slot without a role accepts a column that has one",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "d",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "value": "d"
+    },
+    "problems": []
+  },
+  {
+    "name": "a column used by an earlier slot no longer makes a later slot ambiguous",
+    "slots": [
+      {
+        "slot": "first",
+        "kind": "number",
+        "default": "a"
+      },
+      {
+        "slot": "second",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "number"
+      },
+      {
+        "name": "b",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "first": "a",
+      "second": "b"
+    },
+    "problems": []
+  },
+  {
+    "name": "a choice for a slot that does not exist is ignored",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "other": "n"
+    },
+    "resolved": {
+      "value": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "missing and unfit choices list every candidate in table order",
+    "slots": [
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "b",
+        "kind": "number"
+      },
+      {
+        "name": "a",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "value": "gone"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "value",
+        "code": "column_missing",
+        "candidates": [
+          "b",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an explicit choice is claimed before an earlier slot's default",
+    "slots": [
+      {
+        "slot": "segment_start",
+        "kind": "time",
+        "default": "segment_start"
+      },
+      {
+        "slot": "segment_end",
+        "kind": "time",
+        "default": "segment_end"
+      }
+    ],
+    "columns": [
+      {
+        "name": "segment_start",
+        "kind": "time"
+      },
+      {
+        "name": "segment_end",
+        "kind": "time"
+      }
+    ],
+    "chosen": {
+      "segment_end": "segment_start"
+    },
+    "resolved": {
+      "segment_start": "segment_end",
+      "segment_end": "segment_start"
+    },
+    "problems": []
+  },
+  {
+    "name": "a slot with a unit takes only a column in that unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m",
+        "default": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      },
+      {
+        "name": "meters",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "distance": "meters"
+    },
+    "problems": []
+  },
+  {
+    "name": "a column in another unit is unfit for a slot with a unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance",
+        "unit": "m"
+      }
+    ],
+    "columns": [
+      {
+        "name": "km",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      }
+    ],
+    "chosen": {
+      "distance": "km"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "distance",
+        "code": "column_unfit",
+        "candidates": []
+      }
+    ]
+  },
+  {
+    "name": "a slot without a unit takes a column in any unit",
+    "slots": [
+      {
+        "slot": "distance",
+        "kind": "number",
+        "role": "distance"
+      }
+    ],
+    "columns": [
+      {
+        "name": "km",
+        "kind": "number",
+        "role": "distance",
+        "unit": "km"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "distance": "km"
+    },
+    "problems": []
+  }
+]

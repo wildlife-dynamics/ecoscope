@@ -1,0 +1,19 @@
+{
+  "patrol_type": [
+    {"value": "Ecoscope Leg Test", "raw": "ecoscope_leg_test", "declared": true},
+    {"value": "Ecoscope Patrol", "raw": "ecoscope_patrol", "declared": true}
+  ],
+  "event_type": [
+    {"value": "Bird Sighting", "raw": "bird_sighting_rep", "declared": true},
+    {"value": "Elephant Sighting Test", "raw": "elephant_sigthing_test", "declared": true},
+    {"value": "Fire", "raw": "fire_rep", "declared": true},
+    {"value": "Human Wildlife Contact", "raw": "hwc_rep", "declared": true},
+    {"value": "Injured Animal", "raw": "injured_animal_rep", "declared": true},
+    {"value": "Poachers Camp", "raw": "poacher_camp_rep", "declared": true},
+    {"value": "Wildlife Sighting", "raw": "wildlife_sighting_rep", "declared": true}
+  ],
+  "event_category": [
+    {"value": "Standard Reporting", "raw": "standard_reporting", "declared": true},
+    {"value": "Testing", "raw": "testing", "declared": true}
+  ]
+}
