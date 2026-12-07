@@ -1350,6 +1350,12 @@ _WAREHOUSE_PATROL_READS = [
 ]
 
 
+@pytest.fixture
+def dwh_events_enabled(monkeypatch):
+    # get_patrol_events and get_patrols only take the warehouse path with this switch on.
+    monkeypatch.setenv("DWH_EVENTS_ENABLED", "true")
+
+
 def _warehouse_with_patrol_types(method):
     import pyarrow as pa
 
@@ -1375,6 +1381,7 @@ def _read_patrols(task_fn, extra, client, patrol_types):
     )
 
 
+@pytest.mark.usefixtures("dwh_events_enabled")
 @pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
 def test_warehouse_patrol_reads_drop_inactive_selected_types(task_fn, method, extra):
     wh = _warehouse_with_patrol_types(method)
@@ -1386,6 +1393,7 @@ def test_warehouse_patrol_reads_drop_inactive_selected_types(task_fn, method, ex
     assert getattr(wh, method).call_args.kwargs["patrol_type_value"] == ["a"]
 
 
+@pytest.mark.usefixtures("dwh_events_enabled")
 @pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
 def test_warehouse_patrol_reads_raise_when_all_selected_types_inactive(task_fn, method, extra):
     wh = _warehouse_with_patrol_types(method)
@@ -1399,6 +1407,7 @@ def test_warehouse_patrol_reads_raise_when_all_selected_types_inactive(task_fn, 
     getattr(wh, method).assert_not_called()
 
 
+@pytest.mark.usefixtures("dwh_events_enabled")
 @pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
 def test_warehouse_patrol_reads_raise_on_unknown_type(task_fn, method, extra):
     wh = _warehouse_with_patrol_types(method)
@@ -1410,6 +1419,7 @@ def test_warehouse_patrol_reads_raise_on_unknown_type(task_fn, method, extra):
     getattr(wh, method).assert_not_called()
 
 
+@pytest.mark.usefixtures("dwh_events_enabled")
 @pytest.mark.parametrize("patrol_types", [[], None], ids=["empty", "none"])
 @pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
 def test_warehouse_patrol_reads_pass_empty_and_none_through(task_fn, method, extra, patrol_types):
