@@ -188,31 +188,41 @@ def test_persist_stream_failure_when_target_is_dir(tmp_path) -> None:
 
 
 class _FakeCloudPath:
-    def __init__(self) -> None:
-        self.modes: list[str] = []
-        self.unlinked = False
-        self.buffer: io.StringIO | io.BytesIO | None = None
+    """Models cloudpathlib: a write handle uploads on close, even if the writer raised."""
 
-    def open(self, mode: str, **kwargs):
-        self.modes.append(mode)
-        self.buffer = io.BytesIO() if "b" in mode else io.StringIO()
-        return self.buffer
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, bytes]] = []
+
+    def open(self, mode: str, encoding: str | None = None, **kwargs):
+        fake = self
+
+        class _Handle(io.BytesIO if "b" in mode else io.StringIO):  # type: ignore[misc]
+            def close(self) -> None:
+                data = self.getvalue()
+                fake.uploads.append(("<open>", data if isinstance(data, bytes) else data.encode(encoding or "utf-8")))
+                super().close()
+
+        return _Handle()
+
+    def upload_from(self, source, force_overwrite_to_cloud=None):
+        assert force_overwrite_to_cloud is True
+        self.uploads.append((Path(source).name, Path(source).read_bytes()))
+        return self
 
     def unlink(self, missing_ok: bool = False) -> None:
-        assert missing_ok
-        self.unlinked = True
+        raise PermissionError("writer has objectCreator only")
 
 
 def test_persist_stream_cloud_success(monkeypatch) -> None:
     fake = _FakeCloudPath()
     read_path = "https://storage.googleapis.com/bucket/dir/x.csv"
     monkeypatch.setattr(serde, "_get_path", lambda root, name: (fake, read_path))
-    assert _persist_stream("gs://bucket/dir", "x.csv", lambda f: f.write("a"), binary=False) == read_path
-    assert fake.modes == ["w"]
-    assert not fake.unlinked
+    assert _persist_stream("gs://bucket/dir", "x.csv", lambda f: f.write("é,1\n"), binary=False) == read_path
+    # The local name keeps the extension, which is what the client guesses the content type from.
+    assert fake.uploads == [("x.csv", "é,1\n".encode())]
 
 
-def test_persist_stream_cloud_failure_removes_object(monkeypatch) -> None:
+def test_persist_stream_cloud_failure_uploads_nothing(monkeypatch) -> None:
     fake = _FakeCloudPath()
     monkeypatch.setattr(serde, "_get_path", lambda root, name: (fake, "https://x"))
 
@@ -222,4 +232,4 @@ def test_persist_stream_cloud_failure_removes_object(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="Failed to write text"):
         _persist_stream("gs://bucket/dir", "x.csv", boom, binary=False)
-    assert fake.unlinked is True
+    assert fake.uploads == []

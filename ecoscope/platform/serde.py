@@ -1,6 +1,6 @@
-import contextlib
 import mimetypes
 import os
+import tempfile
 import uuid
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Callable
@@ -125,12 +125,16 @@ def _persist_stream(root_path: str, filename: str, write: Callable[[IO[Any]], No
             tmp_path.unlink(missing_ok=True)
             raise ValueError(f"Failed to write {kind} to {write_path}") from e
     else:
+        # A cloud handle uploads on close even if `write` raised, and the writer may not
+        # be allowed to delete, so upload only a finished local file. It keeps `filename`
+        # because the client guesses the content type from the local name.
         try:
-            with write_path.open(mode, encoding=encoding) as f:
-                write(f)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_file = Path(tmp_dir) / filename
+                with open(tmp_file, mode, encoding=encoding) as f:
+                    write(f)
+                write_path.upload_from(tmp_file, force_overwrite_to_cloud=True)
         except Exception as e:
-            with contextlib.suppress(Exception):
-                write_path.unlink(missing_ok=True)
             raise ValueError(f"Failed to write {kind} to {write_path}") from e
 
     return read_path
