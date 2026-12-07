@@ -12,6 +12,7 @@ import pytest
 from erclient.client import ERClientException, ERClientPermissionDenied  # type: ignore[import-untyped]
 
 from ecoscope.io.earthranger import EarthRangerIO, SubjectObservationsForbidden
+from ecoscope.relocations import Relocations
 
 SUBJECTS = ["s1", "s2", "s3"]
 
@@ -110,3 +111,49 @@ def test_source_ids_refusal_still_raises():
         warnings.simplefilter("error")
         er.get_source_observations(["src1", "src2"], relocations=False)
     assert not isinstance(e.value, SubjectObservationsForbidden)
+
+
+def _group_subjects(*args, **kwargs):
+    return pd.DataFrame({"id": SUBJECTS, "name": ["Cow", "Bull", "Calf"]})
+
+
+def test_group_with_one_refused_subject_returns_the_rest():
+    er = _io()
+    with (
+        patch.object(EarthRangerIO, "get_subjects", side_effect=_group_subjects),
+        patch.object(EarthRangerIO, "_get", side_effect=_fake_get({"s2"})),
+        pytest.warns(UserWarning, match=r"Skipping subject 'Bull' \(s2\)"),
+    ):
+        result = er.get_subjectgroup_observations(subject_group_name="Elephants")
+    assert isinstance(result, Relocations)
+    assert set(result.gdf["groupby_col"]) == {"s1", "s3"}
+
+
+@pytest.mark.parametrize(
+    "group_kwargs, shown",
+    [({"subject_group_name": "Elephants"}, "'Elephants'"), ({"subject_group_id": "g-123"}, "'g-123'")],
+)
+def test_group_with_every_subject_refused_names_the_group(group_kwargs, shown):
+    er = _io()
+    with (
+        patch.object(EarthRangerIO, "get_subjects", side_effect=_group_subjects),
+        patch.object(EarthRangerIO, "_get", side_effect=_fake_get(set(SUBJECTS))),
+        pytest.warns(UserWarning),
+        pytest.raises(
+            ValueError,
+            match=rf"every subject in subject group {shown}.*needs permission to view its subjects' observations",
+        ) as e,
+    ):
+        er.get_subjectgroup_observations(**group_kwargs)
+    assert isinstance(e.value.__cause__, SubjectObservationsForbidden)
+
+
+def test_other_permission_errors_are_not_relabelled():
+    er = _io()
+    with (
+        patch.object(EarthRangerIO, "get_subjects", side_effect=_group_subjects),
+        patch.object(EarthRangerIO, "_get", side_effect=_fake_get(set())),
+        patch.object(EarthRangerIO, "get_subjectsources", side_effect=ERClientPermissionDenied("Forbidden.")),
+        pytest.raises(ERClientPermissionDenied),
+    ):
+        er.get_subjectgroup_observations(subject_group_name="Elephants", include_subjectsource_details=True)

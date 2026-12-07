@@ -629,7 +629,14 @@ class EarthRangerIO(ERClient):
         if subjects.empty:
             return subjects
 
-        return self.get_subject_observations(subjects, sub_page_size=sub_page_size, **kwargs)
+        try:
+            return self.get_subject_observations(subjects, sub_page_size=sub_page_size, **kwargs)
+        except SubjectObservationsForbidden as exc:
+            group = subject_group_name or subject_group_id
+            raise ValueError(
+                f"EarthRanger refused the observations of every subject in subject group {group!r}. "
+                "The EarthRanger user for this data source needs permission to view its subjects' observations."
+            ) from exc
 
     def get_event_types(
         self, include_inactive: bool = False, api_version: ApiVersionSelection = "both", **addl_kwargs
