@@ -12,7 +12,12 @@ import numpy as np
 import pandas as pd
 import pytz
 import requests
-from erclient.client import ERClient, ERClientException, ERClientNotFound  # type: ignore[import-untyped]
+from erclient.client import (  # type: ignore[import-untyped]
+    ERClient,
+    ERClientException,
+    ERClientNotFound,
+    ERClientPermissionDenied,
+)
 from tqdm.auto import tqdm
 
 from ecoscope.base.utils import BoundingBox
@@ -45,6 +50,14 @@ ApiVersionSelection = Literal["v1", "v2", "both"]
 AppendCategorySelection = Literal["duplicates", "always", "never"]
 
 SAFE_QUERY_PARAM_LIST_SIZE = 50
+
+
+class SubjectObservationsForbidden(ERClientPermissionDenied):
+    """EarthRanger refused the observations of every requested subject."""
+
+    def __init__(self, reason: str, subject_ids: list[str]):
+        super().__init__(reason)
+        self.subject_ids = subject_ids
 
 
 class EarthRangerIO(ERClient):
@@ -293,6 +306,7 @@ class EarthRangerIO(ERClient):
         include_details: bool | None = None,
         created_after: str | None = None,
         sub_page_size: int | None = None,
+        subject_labels: dict[str, str] | None = None,
         **addl_kwargs,
     ) -> gpd.GeoDataFrame:
         """
@@ -318,6 +332,8 @@ class EarthRangerIO(ERClient):
         created_after: get observations created (saved in EarthRanger) after this ISO8061 date, include timezone
         sub_page_size: int | None
             Optionally set a specific sub_page_size for this request, instead of using the client default
+        subject_labels: dict[str, str] | None
+            Subject id to display name, used to name subjects skipped because EarthRanger refused them
         Returns
         -------
         observations : gpd.GeoDataFrame
@@ -341,21 +357,37 @@ class EarthRangerIO(ERClient):
             id_name, ids = "subjectsource_id", subjectsource_ids
 
         observations = []
+        refused: list[str] = []
+        last_refusal: ERClientPermissionDenied | None = None
         pbar = tqdm([ids] if isinstance(ids, str) else ids)
 
         for _id in pbar:
             params[id_name] = _id
             pbar.set_description(f"Downloading Observations for {id_name}={_id}")
-            dataframe = pd.DataFrame(
-                self.get_objects_multithreaded(
-                    object="observations/",
-                    threads=self.tcp_limit,
-                    page_size=sub_page_size or self.sub_page_size,
-                    **params,
+            try:
+                # the generator raises while being consumed, so the DataFrame build must sit inside the try
+                dataframe = pd.DataFrame(
+                    self.get_objects_multithreaded(
+                        object="observations/",
+                        threads=self.tcp_limit,
+                        page_size=sub_page_size or self.sub_page_size,
+                        **params,
+                    )
                 )
-            )
+            except ERClientPermissionDenied as exc:
+                if id_name != "subject_id":
+                    raise
+                refused.append(_id)
+                last_refusal = exc
+                label = (subject_labels or {}).get(_id)
+                subject = f"{label!r} ({_id})" if label else _id
+                warnings.warn(f"Skipping subject {subject}: EarthRanger refused its observations ({exc}).")
+                continue
             dataframe[id_name] = _id
             observations.append(dataframe)
+
+        if last_refusal is not None and not observations:
+            raise SubjectObservationsForbidden(str(last_refusal), refused) from last_refusal
 
         observations_df = pd.concat(observations)
         if observations_df.empty:
@@ -454,6 +486,8 @@ class EarthRangerIO(ERClient):
         if isinstance(subject_ids, str):
             subject_ids = [subject_ids]
         elif isinstance(subject_ids, pd.DataFrame):
+            if "name" in subject_ids.columns:
+                kwargs["subject_labels"] = dict(zip(subject_ids["id"], subject_ids["name"]))
             subject_ids = subject_ids.id.tolist()
         elif not isinstance(subject_ids, list):
             raise ValueError(f"subject_ids must be either a str or list[str] or pd.DataFrame, not {type(subject_ids)}")
