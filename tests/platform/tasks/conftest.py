@@ -63,3 +63,15 @@ def warehouse_observations_table():
         return pa.table(columns, schema=OBSERVATIONS_SCHEMA__ECOSCOPE_SLIM_V1)
 
     return _make
+
+
+@pytest.fixture
+def dwh_events_enabled(monkeypatch):
+    """Pin DWH_EVENTS_ENABLED on, regardless of the ambient environment."""
+    monkeypatch.setenv("DWH_EVENTS_ENABLED", "true")
+
+
+# Marks a test as exercising the DWH-backed event or patrol path, and pins the kill
+# switch on for it: a deployment-style DWH_EVENTS_ENABLED=false in the developer's or
+# CI's environment must not silently reroute these to the ER API and fail them.
+requires_dwh_events = pytest.mark.usefixtures("dwh_events_enabled")
