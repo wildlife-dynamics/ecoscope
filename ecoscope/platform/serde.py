@@ -116,7 +116,7 @@ def _persist_stream(root_path: str, filename: str, write: Callable[[IO[Any]], No
     # A stream can die mid-write, and a partial file at a content-addressed name
     # would be served by the next existence check, so never leave one behind.
     if isinstance(write_path, Path):
-        tmp_path = write_path.with_name(f".{filename}.{uuid.uuid4().hex}.tmp")
+        tmp_path = write_path.with_name(f".{write_path.name}.{uuid.uuid4().hex}.tmp")
         try:
             with open(tmp_path, mode, encoding=encoding) as f:
                 write(f)
@@ -126,11 +126,11 @@ def _persist_stream(root_path: str, filename: str, write: Callable[[IO[Any]], No
             raise ValueError(f"Failed to write {kind} to {write_path}") from e
     else:
         # A cloud handle uploads on close even if `write` raised, and the writer may not
-        # be allowed to delete, so upload only a finished local file. It keeps `filename`
-        # because the client guesses the content type from the local name.
+        # be allowed to delete, so upload only a finished local file. It keeps the base
+        # name because the client guesses the content type from the local name.
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
-                tmp_file = Path(tmp_dir) / filename
+                tmp_file = Path(tmp_dir) / Path(filename).name
                 with open(tmp_file, mode, encoding=encoding) as f:
                     write(f)
                 write_path.upload_from(tmp_file, force_overwrite_to_cloud=True)

@@ -168,6 +168,13 @@ def test_persist_stream_overwrites(tmp_path) -> None:
     assert Path(dst).read_bytes() == b"new"
 
 
+def test_persist_stream_nested_filename(tmp_path) -> None:
+    os.makedirs(tmp_path / "sub")
+    dst = _persist_stream(str(tmp_path), "sub/x.csv", lambda f: f.write("a,1\n"), binary=False)
+    assert Path(dst).read_text() == "a,1\n"
+    assert sorted(p.name for p in (tmp_path / "sub").iterdir()) == ["x.csv"]
+
+
 def test_persist_stream_failure_leaves_no_file(tmp_path) -> None:
     def boom(f):
         f.write("partial")
@@ -220,6 +227,13 @@ def test_persist_stream_cloud_success(monkeypatch) -> None:
     assert _persist_stream("gs://bucket/dir", "x.csv", lambda f: f.write("é,1\n"), binary=False) == read_path
     # The local name keeps the extension, which is what the client guesses the content type from.
     assert fake.uploads == [("x.csv", "é,1\n".encode())]
+
+
+def test_persist_stream_cloud_nested_filename(monkeypatch) -> None:
+    fake = _FakeCloudPath()
+    monkeypatch.setattr(serde, "_get_path", lambda root, name: (fake, "https://x"))
+    _persist_stream("gs://bucket/dir", "sub/x.csv", lambda f: f.write("a,1\n"), binary=False)
+    assert fake.uploads == [("x.csv", b"a,1\n")]
 
 
 def test_persist_stream_cloud_failure_uploads_nothing(monkeypatch) -> None:
