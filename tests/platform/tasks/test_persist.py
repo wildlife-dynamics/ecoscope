@@ -616,12 +616,22 @@ def _multiindex_frame():
     return pd.DataFrame({"v": [1, 2]}, index=idx)
 
 
+def _multiindex_midnight_chunk_frame():
+    # Midnight-only datetimes in the first 2_000-row chunk; pandas formats the level as a whole.
+    n = 6_000
+    stamps = pd.date_range("2020-01-01", periods=n, freq="D")
+    stamps = stamps.where(np.arange(n) < 2_000, stamps + pd.Timedelta(hours=5))
+    idx = pd.MultiIndex.from_arrays([stamps, np.arange(n)], names=["when", "-n"])
+    return pd.DataFrame({f"n{i}": np.arange(n) for i in range(50)}, index=idx)
+
+
 @pytest.mark.parametrize(
     "make",
     [
         pytest.param(_midnight_chunk_frame, id="midnight-chunk"),
         pytest.param(_geo_frame, id="geo"),
         pytest.param(_multiindex_frame, id="multiindex"),
+        pytest.param(_multiindex_midnight_chunk_frame, id="multiindex-midnight-chunk"),
         pytest.param(lambda: pd.DataFrame({"a": []}), id="empty"),
         pytest.param(lambda: pd.DataFrame({"a": np.arange(200_000)}), id="exact-chunk"),
     ],

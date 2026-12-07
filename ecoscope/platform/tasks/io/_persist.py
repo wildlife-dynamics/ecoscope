@@ -265,6 +265,13 @@ _CSV_CELLS_PER_CHUNK = 100_000
 
 def _write_csv(df: AnyDataFrame, handle: IO[str]) -> None:
     """Write `df` as CSV one pandas chunk at a time, neutralising formulas per slice."""
+    import pandas as pd
+
+    if isinstance(df.index, pd.MultiIndex):
+        # pandas formats MultiIndex levels whole, but a slice prunes its levels first,
+        # so per-slice writes could pick a different date format; write it in one go.
+        _neutralize_csv_formulas(df).to_csv(handle, quoting=csv.QUOTE_ALL)
+        return
     rows = max(_CSV_CELLS_PER_CHUNK // max(len(df.columns), 1), 1)
     for start in range(0, max(len(df), 1), rows):
         part = _neutralize_csv_formulas(cast(AnyDataFrame, df.iloc[start : start + rows]))
