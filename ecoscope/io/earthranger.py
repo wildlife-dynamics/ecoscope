@@ -22,6 +22,7 @@ from ecoscope.io.earthranger_utils import (
     format_iso_time,
     geometry_from_event_geojson,
     pack_columns,
+    select_active_patrol_type_values,
     to_gdf,
     to_hex,
     unpack_events_from_patrols_df,
@@ -969,6 +970,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
@@ -1005,19 +1008,19 @@ class EarthRangerIO(ERClient):
             filter["date_range"]["upper"] = format_iso_time(until)
         if patrol_type is not None:
             filter["patrol_type"] = params["patrol_type"]
-        if patrol_type_value_list is not None:
+        if patrol_type_value_list:
+            # Inactive types are looked up too, so a deactivated selection is told apart from an unknown one.
+            patrol_types = self.get_patrol_types(include_inactive=True)
+            kept = select_active_patrol_type_values(
+                patrol_type_value_list, patrol_types, getattr(self, "server", None) or self.service_root
+            )
+            filter["patrol_type"] = patrol_types[patrol_types["value"].isin(kept)].index.tolist()
+            params["patrol_type_value"] = kept
+        elif patrol_type_value_list is not None:
             patrol_types = self.get_patrol_types(include_inactive=False)
             if patrol_types.empty:
                 raise ValueError("EarthRanger returned no active patrol types to filter on")
-            if patrol_type_value_list:
-                matching_rows = patrol_types[patrol_types["value"].isin(patrol_type_value_list)]
-                missing_values = set(patrol_type_value_list) - set(matching_rows["value"])
-                if missing_values:
-                    raise ValueError(f"Failed to find IDs for values: {missing_values}")
-
-                filter["patrol_type"] = matching_rows.index.tolist()
-            else:
-                filter["patrol_type"] = patrol_types.index.tolist()
+            filter["patrol_type"] = patrol_types.index.tolist()
         if filter.get("date_range", False):
             filter["patrols_overlap_daterange"] = patrols_overlap_daterange
 
@@ -1063,6 +1066,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
@@ -1163,6 +1168,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
