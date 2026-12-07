@@ -563,17 +563,6 @@ def get_subjectgroup_observations(
     return cast(SubjectGroupObservationsGDF, subject_group_obs_relocs)
 
 
-_SUBJECTS_LAST_LOCATION_COLUMNS = [
-    "id",
-    "name",
-    "subject_type",
-    "subject_subtype",
-    "subject_subtype_display",
-    "is_active",
-    "last_position_date",
-]
-
-
 def _point_from_position(position):
     """`last_position` as the subjects API serves it (a GeoJSON feature) to a shapely point."""
     from shapely.geometry import shape
@@ -598,11 +587,17 @@ def get_subjects_last_location(
 ) -> AnyGeoDataFrame:
     """One row per subject in a group, with when and where it last reported.
 
-    Reads the subjects' latest location as EarthRanger keeps it (`last_position_date`,
-    `last_position`, updated from whichever device a subject reports through), so no
-    observations are downloaded. A subject that has never reported has no time and an
-    empty geometry. Subtype display names come from the site's `subjectsubtypes/` list;
-    a subtype missing from it, or a failed lookup, keeps its key.
+    Returns EarthRanger's subject fields as the subjects API serves them, plus:
+
+    - `subject_subtype_display`: the subtype's display name from the site's `subjectsubtypes/`
+      list; a subtype missing from it, or a failed lookup, keeps its key;
+    - `last_position_date` as a UTC timestamp;
+    - `geometry`: the latest location as a point (EPSG:4326), in place of the raw `last_position`.
+
+    EarthRanger keeps the latest location on each subject, updated from whichever device it
+    reports through, so no observations are downloaded. A subject that has never reported has
+    no time and an empty geometry. An empty group gives an empty frame. Workflows pick and
+    order the columns they need, e.g. with `map_columns`.
     """
     import geopandas as gpd  # type: ignore[import-untyped]
 
@@ -614,10 +609,7 @@ def get_subjects_last_location(
         raise ValueError(f"Subject group '{subject_group_name}' was not found in EarthRanger.") from e
 
     if subjects.empty:
-        return cast(
-            AnyGeoDataFrame,
-            gpd.GeoDataFrame(columns=_SUBJECTS_LAST_LOCATION_COLUMNS, geometry=gpd.GeoSeries([], crs=4326)),
-        )
+        return cast(AnyGeoDataFrame, gpd.GeoDataFrame(geometry=gpd.GeoSeries([], crs=4326)))
 
     try:
         subtypes = api.get_subject_subtypes()
@@ -626,9 +618,10 @@ def get_subjects_last_location(
         logger.warning("Could not read subject subtypes from EarthRanger; showing subtype keys.")
         display = {}
 
-    # A column EarthRanger leaves out comes back empty rather than failing the run.
-    subjects = subjects.reindex(columns=[*_SUBJECTS_LAST_LOCATION_COLUMNS, "last_position"])
-    out = subjects[_SUBJECTS_LAST_LOCATION_COLUMNS].copy()
+    # A field EarthRanger leaves out comes back empty rather than failing the run.
+    needed = ["subject_subtype", "last_position_date", "last_position"]
+    subjects = subjects.reindex(columns=[*subjects.columns, *(c for c in needed if c not in subjects.columns)])
+    out = subjects.drop(columns="last_position")
     out["subject_subtype_display"] = out["subject_subtype"].map(lambda k: display.get(k, k))
     out["last_position_date"] = pd.to_datetime(out["last_position_date"], utc=True, errors="coerce")
     geometry = gpd.GeoSeries(subjects["last_position"].map(_point_from_position), crs=4326)

@@ -19,17 +19,11 @@ from ecoscope.platform.annotations import AnyGeoDataFrame
 from ecoscope.platform.connections import EarthRangerBackends
 from ecoscope.platform.mock_loaders import load_parquet
 from ecoscope.platform.tasks.io import get_subjects_last_location
+from ecoscope.platform.tasks.transformation import map_columns
 
-COLUMNS = [
-    "id",
-    "name",
-    "subject_type",
-    "subject_subtype",
-    "subject_subtype_display",
-    "is_active",
-    "last_position_date",
-    "geometry",
-]
+ADDED = {"subject_subtype_display", "last_position_date", "geometry"}
+# What a workflow keeps with `map_columns`, whatever EarthRanger sent.
+KEEP = ["name", "subject_subtype_display", "is_active", "last_position_date", "geometry"]
 
 
 def _position(lon, lat):
@@ -81,7 +75,9 @@ def test_one_row_per_subject_with_its_last_location():
         )
     )
     out = _run(api)
-    assert list(out.columns) == COLUMNS
+    assert ADDED <= set(out.columns)
+    assert {"id", "subject_type", "is_active", "additional"} <= set(out.columns)  # EarthRanger's fields pass through
+    assert "last_position" not in out.columns  # replaced by the point geometry
     assert isinstance(out, gpd.GeoDataFrame) and out.crs.to_epsg() == 4326
     assert out["name"].tolist() == ["Kito", "Ranger 4"]
     assert out["subject_subtype_display"].tolist() == ["Lion", "ER Mobile"]
@@ -110,8 +106,17 @@ def test_passes_group_and_inactive_flag():
 
 def test_empty_group_gives_empty_frame():
     out = _run(_api(pd.DataFrame()))
-    assert out.empty and list(out.columns) == COLUMNS
-    assert isinstance(out, gpd.GeoDataFrame)
+    assert out.empty and isinstance(out, gpd.GeoDataFrame)
+    # map_columns gives a workflow its columns even when there were no subjects.
+    assert list(map_columns(out, retain_columns=KEEP, raise_if_not_found=False).columns) == KEEP
+
+
+def test_missing_fields_come_back_empty():
+    subjects = _subjects(("Kito", "lion", True, "2026-11-08T13:49:00Z", (37.3291, -2.37001)))
+    out = _run(_api(subjects.drop(columns=["subject_subtype", "is_active"])))
+    assert out["subject_subtype_display"].isna().all()
+    kept = map_columns(out, retain_columns=KEEP, raise_if_not_found=False)
+    assert list(kept.columns) == KEEP and kept["is_active"].isna().all()
 
 
 def test_unknown_group_is_a_clear_error():
@@ -139,7 +144,7 @@ def test_output_matches_declared_return_type():
 
 def test_mock_io_example_return_loads():
     example = load_parquet(files("ecoscope.platform.tasks.io") / "get-subjects-last-location.example-return.parquet")
-    assert list(example.columns) == COLUMNS
+    assert ADDED <= set(example.columns) and "last_position" not in example.columns
     assert isinstance(example, gpd.GeoDataFrame) and len(example) > 0
     TypeAdapter(AnyGeoDataFrame).validate_python(example)
 
