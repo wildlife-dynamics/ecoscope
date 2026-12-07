@@ -257,9 +257,9 @@ def apply_sql_query(
         return df
 
     is_geodataframe = isinstance(df, gpd.GeoDataFrame)
-    original_crs: CRS | None = df.crs if is_geodataframe else None  # type: ignore[union-attr]
+    original_crs: CRS | None = df.crs if is_geodataframe else None  # type: ignore[assignment]
 
-    query_df = df[columns] if columns is not None else df
+    query_df: Any = df[columns] if columns is not None else df
     if sanitize and is_geodataframe and columns is None:
         # Sanitizing moves the active geometry last, which `SELECT *` exposes.
         geom_name = df.geometry.name
