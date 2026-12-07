@@ -50,7 +50,7 @@ def select_active_patrol_type_values(selected: list[str], patrol_types: pd.DataF
             "Re-select patrol types in your workflow."
         )
     if dropped:
-        logger.warning(f"Skipping inactive patrol type(s) on {site}: {', '.join(map(repr, dropped))}")
+        logger.warning("Skipping inactive patrol type(s) on %s: %s", site, ", ".join(map(repr, dropped)))
     return kept
 
 

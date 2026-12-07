@@ -481,6 +481,7 @@ def test_select_active_patrol_type_values_drops_inactive_and_warns(caplog):
     with caplog.at_level("WARNING"):
         assert select_active_patrol_type_values(["a", "b", "c"], _types(ABC_TYPES), SITE) == ["a", "c"]
     assert "Skipping inactive patrol type(s) on https://site.pamdas.org: 'b'" in caplog.text
+    assert caplog.records[-1].args, "log lazily with %-style args, not a pre-formatted string"
 
 
 def test_select_active_patrol_type_values_all_inactive_raises():
