@@ -10,7 +10,7 @@ from ecoscope.platform.annotations import (  # type: ignore[import-untyped]
     AnyDataFrame,
 )
 
-from ._sanitize import sanitize_for_arrow
+from ._sanitize import sanitize_keeping_geometry
 
 # Maximum allowed query length (characters)
 MAX_QUERY_LENGTH = 10_000
@@ -58,6 +58,37 @@ def _authorizer(action: int, arg1: str | None, arg2: str | None, db_name: str | 
     if action == sqlite3.SQLITE_FUNCTION:
         return sqlite3.SQLITE_OK if arg2 and arg2.lower() in ALLOWED_FUNCTIONS else sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_DENY
+
+
+def _columns_read(query: str, columns: list[Any]) -> list[Any] | None:
+    """The `columns` (in frame order) that `query` reads from `df`, or None to load them all.
+
+    `EXPLAIN` only compiles, so the query never runs here; the authorizer's
+    SQLITE_READ callbacks name each `df` column it touches. None when the probe
+    fails (the real run reports the error) or reads no column (`count(*)`).
+    """
+    names = [str(c) for c in columns]
+    if len(set(names)) != len(names):
+        return None
+    read: set[str] = set()
+
+    def record(action: int, arg1: str | None, arg2: str | None, db_name: str | None, trigger: str | None) -> int:
+        if action == sqlite3.SQLITE_READ and arg1 == _TABLE_NAME and arg2:
+            read.add(arg2)
+        return _authorizer(action, arg1, arg2, db_name, trigger)
+
+    quoted = ", ".join('"' + n.replace('"', '""') + '"' for n in names)
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute(f"CREATE TABLE {_TABLE_NAME} ({quoted})")
+        conn.set_authorizer(record)
+        conn.execute("EXPLAIN " + query)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    kept = [c for c, n in zip(columns, names) if n in read]
+    return kept or None
 
 
 def _run_sandboxed_query(query: str, df: AnyDataFrame) -> Any:  # pandasql is untyped
@@ -184,6 +215,8 @@ def apply_sql_query(
         SQLite does not support complex Python types (list, dict, set, bytes, nested
         structures). By default (sanitize=True) these columns are automatically converted
         to JSON strings before the query runs, so SQL "just works" without preprocessing.
+        Only the columns the query reads are sanitized and loaded into SQLite. An empty
+        query returns the input unchanged, unsanitized.
 
         Set sanitize=False to pass columns through untouched (e.g. when a downstream task
         relies on real list/dict values). In that case, use the 'columns' parameter to
@@ -217,36 +250,33 @@ def apply_sql_query(
         result will also be a GeoDataFrame with the original CRS preserved.
     """
     import geopandas as gpd  # type: ignore[import-untyped]
+    import pandas as pd
     from pyproj.crs import CRS
-
-    is_geodataframe = isinstance(df, gpd.GeoDataFrame)
-    original_crs: CRS | None = None
-
-    # Sanitize complex columns (list, dict, set, bytes) to JSON strings so
-    # pandasql/SQLite accepts them. Done before the empty-query early-return so
-    # the returned DataFrame is consistent regardless of whether a query runs.
-    if sanitize:
-        if is_geodataframe:
-            geom_name = df.geometry.name
-            original_crs = df.crs  # type: ignore[assignment]
-            attrs = sanitize_for_arrow(df.drop(columns=[geom_name]))
-            # Reattach geometry positionally rather than via `.join`.
-            # which aligns on the index, and creates duplication in
-            # cases where frames carry non-unique indexes
-            attrs[geom_name] = df[geom_name].to_numpy()
-            df = gpd.GeoDataFrame(attrs, geometry=geom_name, crs=original_crs)
-        else:
-            df = cast(AnyDataFrame, sanitize_for_arrow(df))
 
     if not query or not query.strip():
         return df
 
-    # Filter columns if specified
+    is_geodataframe = isinstance(df, gpd.GeoDataFrame)
+    original_crs: CRS | None = df.crs if is_geodataframe else None  # type: ignore[union-attr]
+
     query_df = df[columns] if columns is not None else df
+    if sanitize and is_geodataframe and columns is None:
+        # Sanitizing moves the active geometry last, which `SELECT *` exposes.
+        geom_name = df.geometry.name
+        query_df = query_df[[c for c in query_df.columns if c != geom_name] + [geom_name]]
+
+    if (read := _columns_read(query, list(query_df.columns))) is not None:
+        query_df = query_df[read]
+
+    if sanitize:
+        # Sanitize only what the query reads: complex columns (list, dict, set,
+        # bytes) become JSON strings so pandasql/SQLite accepts them.
+        order = list(query_df.columns)
+        if not (isinstance(query_df, gpd.GeoDataFrame) and query_df.active_geometry_name in order):
+            query_df = pd.DataFrame(query_df)
+        query_df = sanitize_keeping_geometry(query_df)[order]
 
     if is_geodataframe and "geometry" in query_df.columns:
-        # Store the original CRS
-        original_crs = df.crs  # type: ignore[assignment]
         # Convert to regular DataFrame with WKT geometry for SQL processing
         query_df = query_df.copy()
         query_df["geometry"] = query_df["geometry"].apply(lambda geom: geom.wkt if geom else None)
