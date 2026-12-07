@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pandas.testing
 import pytest
+import shapely
 from shapely.geometry import LineString
 
 import ecoscope
@@ -310,6 +311,46 @@ def test_trajectory_with_single_relocation(sample_single_relocs):
     trajectory = ecoscope.Trajectory.from_relocations(sample_single_relocs)
     assert not trajectory.gdf.empty
     assert len(trajectory.gdf["extra__subject_id"].unique()) == 2
+
+
+def _track_relocs(fixes: dict[str, int], crs: int = 3857) -> ecoscope.Relocations:
+    """One subject per key with that many hourly fixes, 1000 m apart."""
+    rows = [
+        {
+            "subject": subject,
+            "subtype": "elephant",
+            "fixtime": pd.Timestamp("2024-01-01", tz="UTC") + pd.Timedelta(hours=i),
+            "geometry": shapely.Point(1000.0 * i, 1000.0 * n),
+        }
+        for n, (subject, count) in enumerate(fixes.items())
+        for i in range(count)
+    ]
+    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs)
+    return ecoscope.Relocations.from_gdf(gdf, groupby_col="subject")
+
+
+def test_trajectory_from_single_relocation_per_subject_is_empty():
+    full = ecoscope.Trajectory.from_relocations(_track_relocs({"a": 2, "b": 2})).gdf
+    with pytest.warns(UserWarning, match="No subject has two or more relocations"):
+        empty = ecoscope.Trajectory.from_relocations(_track_relocs({"a": 1, "b": 1})).gdf
+    assert empty.empty
+    assert list(empty.columns) == list(full.columns)
+    assert "extra__subtype" in empty.columns
+    pd.testing.assert_series_equal(empty.dtypes, full.dtypes)
+    assert empty.crs == full.crs == "EPSG:3857"
+
+
+def test_trajectory_from_empty_relocations_is_empty():
+    relocs = _track_relocs({"a": 2})
+    relocs.gdf = relocs.gdf.iloc[:0]
+    with pytest.warns(UserWarning, match="No subject has two or more relocations"):
+        out = ecoscope.Trajectory.from_relocations(relocs).gdf
+    assert out.empty and "segment_start" in out and out.crs == "EPSG:3857"
+
+
+def test_trajectory_one_multi_fix_subject_among_singles():
+    out = ecoscope.Trajectory.from_relocations(_track_relocs({"a": 3, "b": 1, "c": 1})).gdf
+    assert out["groupby_col"].tolist() == ["a", "a"]
 
 
 def test_trajectory_preserves_column_dtypes(sample_single_relocs):

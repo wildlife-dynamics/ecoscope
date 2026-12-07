@@ -94,6 +94,11 @@ class Trajectory(EcoDataFrame):
             )
         relocs.gdf = relocs.gdf.sort_values(["groupby_col", "fixtime"], kind="stable")
 
+        # `groupby().apply()` gives a flat index when every group yields None, so `droplevel` can't run.
+        if not (relocs.gdf.groupby("groupby_col").size() > 1).any():
+            warnings.warn("No subject has two or more relocations; the trajectory is empty", stacklevel=2)
+            return cls(gdf=cls._empty_trajsegments(relocs.gdf))
+
         original_crs = relocs.gdf.crs
         relocs.gdf.to_crs(4326, inplace=True)
         relocs.gdf = (
@@ -145,14 +150,38 @@ class Trajectory(EcoDataFrame):
             crs=4326,
             index=gdf.index,
         )
-        gdf.drop(["fixtime", "_fixtime", "_geometry"], axis=1, inplace=True)
-        extra_cols = gdf.columns.difference(df.columns)
-        gdf = gdf[extra_cols]
+        return df.join(Trajectory._extra_columns(gdf, df.columns), how="left")
 
-        extra_cols = extra_cols[~extra_cols.str.startswith("extra_")]
-        gdf.rename(columns=dict(zip(extra_cols, "extra__" + extra_cols)), inplace=True)
+    @staticmethod
+    def _extra_columns(gdf: gpd.GeoDataFrame, core: pd.Index) -> pd.DataFrame:
+        """The relocation columns a trajectory carries over, prefixed `extra__` unless already `extra_`."""
+        gdf = gdf.drop(columns=["fixtime", "_fixtime", "_geometry"], errors="ignore")
+        extra_cols = gdf.columns.difference(core)
+        to_prefix = extra_cols[~extra_cols.str.startswith("extra_")]
+        return gdf[extra_cols].rename(columns=dict(zip(to_prefix, "extra__" + to_prefix)))
 
-        return df.join(gdf, how="left")
+    @staticmethod
+    def _empty_trajsegments(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+        """A zero-row frame with the columns, dtypes, index type and CRS `_create_trajsegments` would give."""
+        empty = gdf.iloc[:0]
+        float_col = pd.Series(dtype="float64", index=empty.index)
+        df = gpd.GeoDataFrame(
+            {
+                "groupby_col": empty["groupby_col"],
+                "segment_start": empty["fixtime"],
+                "segment_end": empty["fixtime"],
+                "timespan_seconds": float_col,
+                "dist_meters": float_col,
+                "speed_kmhr": float_col,
+                "heading": float_col,
+                "geometry": gpd.GeoSeries([], index=empty.index, crs=gdf.crs),
+                "junk_status": pd.Series(dtype="bool", index=empty.index),
+                "nsd": float_col,
+            },
+            crs=gdf.crs,
+            index=empty.index,
+        )
+        return df.join(Trajectory._extra_columns(empty, df.columns), how="left")
 
     def apply_traj_filter(self, traj_seg_filter: TrajSegFilter, inplace: bool = False):
         if not self.gdf["segment_start"].is_monotonic_increasing:
