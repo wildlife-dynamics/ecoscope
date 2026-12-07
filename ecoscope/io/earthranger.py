@@ -462,6 +462,8 @@ class EarthRangerIO(ERClient):
     ) -> Relocations | gpd.GeoDataFrame:
         """
         Get observations for each listed subject and create a `Relocations` object.
+        A subject whose observations EarthRanger refuses is skipped with a warning; if it refuses every subject,
+        raises `SubjectObservationsForbidden`.
         Parameters
         ----------
         subject_ids : str or list[str] or pd.DataFrame
@@ -596,6 +598,8 @@ class EarthRangerIO(ERClient):
         **kwargs,
     ) -> Relocations | gpd.GeoDataFrame:
         """
+        Subjects whose observations EarthRanger refuses are skipped with a warning; if it refuses every subject in
+        the group, raises a ValueError naming the group.
         Parameters
         ----------
         subject_group_id : str
