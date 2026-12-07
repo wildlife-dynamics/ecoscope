@@ -563,6 +563,78 @@ def get_subjectgroup_observations(
     return cast(SubjectGroupObservationsGDF, subject_group_obs_relocs)
 
 
+_SUBJECTS_LAST_LOCATION_COLUMNS = [
+    "id",
+    "name",
+    "subject_type",
+    "subject_subtype",
+    "subject_subtype_display",
+    "is_active",
+    "last_position_date",
+]
+
+
+def _point_from_position(position):
+    """`last_position` as the subjects API serves it (a GeoJSON feature) to a shapely point."""
+    from shapely.geometry import shape
+
+    if not isinstance(position, dict) or not position.get("geometry"):
+        return None
+    return shape(position["geometry"])
+
+
+@register(tags=["io"])
+def get_subjects_last_location(
+    client: EarthRangerSource,
+    subject_group_name: Annotated[str, Field(description="The subject group whose subjects to list.")],
+    include_inactive: Annotated[
+        bool,
+        AdvancedField(
+            default=False,
+            title="Include Inactive Subjects",
+            description="Whether or not to also list subjects marked inactive in EarthRanger",
+        ),
+    ] = False,
+) -> AnyGeoDataFrame:
+    """One row per subject in a group, with when and where it last reported.
+
+    Reads the subjects' latest location as EarthRanger keeps it (`last_position_date`,
+    `last_position`, updated from whichever device a subject reports through), so no
+    observations are downloaded. A subject that has never reported has no time and an
+    empty geometry. Subtype display names come from the site's `subjectsubtypes/` list;
+    a subtype missing from it, or a failed lookup, keeps its key.
+    """
+    import geopandas as gpd  # type: ignore[import-untyped]
+
+    client = as_backends(client)
+    api = client.api
+    try:
+        subjects = api.get_subjects(subject_group_name=subject_group_name, include_inactive=include_inactive)
+    except KeyError as e:
+        raise ValueError(f"Subject group '{subject_group_name}' was not found in EarthRanger.") from e
+
+    if subjects.empty:
+        return cast(
+            AnyGeoDataFrame,
+            gpd.GeoDataFrame(columns=_SUBJECTS_LAST_LOCATION_COLUMNS, geometry=gpd.GeoSeries([], crs=4326)),
+        )
+
+    try:
+        subtypes = api.get_subject_subtypes()
+        display = dict(zip(subtypes["value"], subtypes["display"]))
+    except Exception:  # display names only: any failure keeps the subtype keys
+        logger.warning("Could not read subject subtypes from EarthRanger; showing subtype keys.")
+        display = {}
+
+    # A column EarthRanger leaves out comes back empty rather than failing the run.
+    subjects = subjects.reindex(columns=[*_SUBJECTS_LAST_LOCATION_COLUMNS, "last_position"])
+    out = subjects[_SUBJECTS_LAST_LOCATION_COLUMNS].copy()
+    out["subject_subtype_display"] = out["subject_subtype"].map(lambda k: display.get(k, k))
+    out["last_position_date"] = pd.to_datetime(out["last_position_date"], utc=True, errors="coerce")
+    geometry = gpd.GeoSeries(subjects["last_position"].map(_point_from_position), crs=4326)
+    return cast(AnyGeoDataFrame, gpd.GeoDataFrame(out, geometry=geometry))
+
+
 @register(tags=["io"])
 def get_patrol_observations(
     client: EarthRangerSource,
