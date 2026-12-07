@@ -5,7 +5,7 @@ from typing import Annotated, Any, TypeAlias
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pa_typing
-from pydantic import AfterValidator
+from pydantic import BeforeValidator
 
 from ecoscope.platform.annotations import (
     AnyGeoDataFrame,
@@ -60,7 +60,17 @@ class EventsWithDisplayNamesGDFSchema(EventGDFSchema):
     event_type_display: pa_typing.Series[str] = pa.Field()
 
 
-def _add_missing_column_data(df: pd.DataFrame, columns_with_defaults: dict[str, str | dict]):
+def _add_missing_column_data(df: Any, columns_with_defaults: dict[str, str | dict]) -> Any:
+    # Fill a shallow copy (CoW keeps the writes below off the caller's frame), so neither the
+    # caller nor the next member of a union sees columns added for a member that then fails.
+    if isinstance(df, (dict, list)):
+        try:
+            df = pd.DataFrame(df)
+        except Exception:
+            return df
+    if not isinstance(df, pd.DataFrame):
+        return df
+    df = df.copy(deep=False)
     for column_name, default_value in columns_with_defaults.items():
         if column_name not in df.columns:
             df[column_name] = None
@@ -77,7 +87,7 @@ def _add_missing_column_data(df: pd.DataFrame, columns_with_defaults: dict[str, 
     return df
 
 
-def _subject_group_obs_optional_columns(df: pd.DataFrame):
+def _subject_group_obs_optional_columns(df: Any) -> Any:
     return _add_missing_column_data(
         df,
         {
@@ -88,8 +98,8 @@ def _subject_group_obs_optional_columns(df: pd.DataFrame):
     )
 
 
-def _patrol_obs_optional_columns(df: pd.DataFrame):
-    return _add_missing_column_data(
+def _patrol_obs_optional_columns(df: Any) -> Any:
+    df = _add_missing_column_data(
         df,
         {
             "patrol_type__value": "None",
@@ -98,15 +108,15 @@ def _patrol_obs_optional_columns(df: pd.DataFrame):
             "patrol_subject": "None",
         },
     )
-
-
-def _patrol_obs_optional_columns_coerce_patrol_serial(df: pd.DataFrame):
-    # Patrol Serial can be numeric, so coerce to a string here
-    df.patrol_serial_number = df.patrol_serial_number.apply(lambda x: str(int(x) if isinstance(x, float) else str(x)))  # type: ignore[attr-defined]
+    if isinstance(df, pd.DataFrame):
+        # Patrol serial can be numeric
+        df["patrol_serial_number"] = df["patrol_serial_number"].apply(
+            lambda x: str(int(x) if isinstance(x, float) else str(x))
+        )
     return df
 
 
-def _events_optional_columns(df: pd.DataFrame):
+def _events_optional_columns(df: Any) -> Any:
     return _add_missing_column_data(
         df,
         {
@@ -142,38 +152,25 @@ class StrictEventsGDFSchema(EventGDFSchema):
     )  # TODO https://github.com/wildlife-dynamics/ecoscope-workflows/issues/1095
 
 
-def _patrol_obs_strict(df: pd.DataFrame):
-    return StrictPatrolObservationsGDFSchema.validate(df)
-
-
-def _subject_group_obs_strict(df: pd.DataFrame):
-    return StrictSubjectGroupObservationsGDFSchema.validate(df)
-
-
-def _events_strict(df: pd.DataFrame):
-    return StrictEventsGDFSchema.validate(df)
+class StrictEventsWithDisplayNamesGDFSchema(StrictEventsGDFSchema):
+    event_type_display: pa_typing.Series[str] = pa.Field()
 
 
 SubjectGroupObservationsGDF: TypeAlias = Annotated[
-    DataFrame[RelocationsGDFSchema],
-    AfterValidator(_subject_group_obs_optional_columns),
-    AfterValidator(_subject_group_obs_strict),
+    DataFrame[StrictSubjectGroupObservationsGDFSchema],
+    BeforeValidator(_subject_group_obs_optional_columns),
 ]
 PatrolObservationsGDF: TypeAlias = Annotated[
-    DataFrame[RelocationsGDFSchema],
-    AfterValidator(_patrol_obs_optional_columns),
-    AfterValidator(_patrol_obs_optional_columns_coerce_patrol_serial),
-    AfterValidator(_patrol_obs_strict),
+    DataFrame[StrictPatrolObservationsGDFSchema],
+    BeforeValidator(_patrol_obs_optional_columns),
 ]
 EventGDF: TypeAlias = Annotated[
-    DataFrame[EventGDFSchema],
-    AfterValidator(_events_optional_columns),
-    AfterValidator(_events_strict),
+    DataFrame[StrictEventsGDFSchema],
+    BeforeValidator(_events_optional_columns),
 ]
 EventsWithDisplayNamesGDF: TypeAlias = Annotated[
-    DataFrame[EventsWithDisplayNamesGDFSchema],
-    AfterValidator(_events_optional_columns),
-    AfterValidator(_events_strict),
+    DataFrame[StrictEventsWithDisplayNamesGDFSchema],
+    BeforeValidator(_events_optional_columns),
 ]
 
 
