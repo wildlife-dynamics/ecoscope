@@ -56,6 +56,17 @@ def test_one_refused_subject_is_skipped_and_named():
     assert set(gdf["subject_id"]) == {"s1", "s3"}
 
 
+def test_refused_subject_without_a_name_is_named_by_id():
+    er = _io()
+    with (
+        patch.object(EarthRangerIO, "_get", side_effect=_fake_get({"s2"})),
+        pytest.warns(UserWarning, match=r"Skipping subject s2:"),
+    ):
+        er.get_subject_observations(
+            pd.DataFrame({"id": SUBJECTS, "name": ["Cow", float("nan"), "Calf"]}), relocations=False
+        )
+
+
 def test_one_get_objects_call_per_subject():
     er = _io()
     with (

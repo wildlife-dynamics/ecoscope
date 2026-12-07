@@ -380,7 +380,7 @@ class EarthRangerIO(ERClient):
                 refused.append(_id)
                 last_refusal = exc
                 label = (subject_labels or {}).get(_id)
-                subject = f"{label!r} ({_id})" if label else _id
+                subject = f"{label!r} ({_id})" if isinstance(label, str) and label else _id
                 warnings.warn(f"Skipping subject {subject}: EarthRanger refused its observations ({exc}).")
                 continue
             dataframe[id_name] = _id
