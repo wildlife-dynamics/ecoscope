@@ -24,6 +24,36 @@ def clean_kwargs(addl_kwargs: dict | None = None, **kwargs) -> dict:
     return {k: v for k, v in {**addl_kwargs, **kwargs}.items() if v is not None}
 
 
+def select_active_patrol_type_values(selected: list[str], patrol_types: pd.DataFrame, site: str) -> list[str]:
+    """Keep the selected patrol-type values that exist and are active; `[]` is the caller's "all active"."""
+    selected = list(dict.fromkeys(selected))
+    known: dict = {}
+    if "value" in patrol_types.columns:
+        # A missing or null is_active (older servers, sparse warehouse rows) counts as active, as it did before.
+        active = patrol_types.get("is_active", pd.Series(True, index=patrol_types.index))
+        active = active.astype(object).where(active.notna(), True).astype(bool)
+        known = dict(zip(patrol_types["value"], active))
+
+    unknown = [v for v in selected if v not in known]
+    if unknown:
+        raise ValueError(
+            f"Patrol type(s) {', '.join(map(repr, unknown))} were not found on {site}. "
+            "Re-select patrol types in your workflow."
+        )
+
+    kept = [v for v in selected if known[v]]
+    dropped = [v for v in selected if not known[v]]
+    if not kept:
+        # Never fall through as []: that means all active types.
+        raise ValueError(
+            f"None of the selected patrol types are still active on {site}: {', '.join(map(repr, dropped))}. "
+            "Re-select patrol types in your workflow."
+        )
+    if dropped:
+        logger.warning(f"Skipping inactive patrol type(s) on {site}: {', '.join(map(repr, dropped))}")
+    return kept
+
+
 def normalize_column(df: pd.DataFrame, col: str, sort_columns: bool = False) -> None:
     normalized = pd.json_normalize(df.pop(col).to_list(), sep="__").add_prefix(f"{col}__")
 
