@@ -1296,9 +1296,16 @@ def test_get_subjectgroup_observations_via_warehouse_client():
     assert "junk_status" in result
 
 
+def _active_patrol_types_listing(*values):
+    import pyarrow as pa
+
+    return pa.table({"id": [f"id-{v}" for v in values], "value": list(values), "is_active": [True] * len(values)})
+
+
 def test_get_patrol_observations_via_warehouse_client():
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
+    mock_warehouse_client.get_patrol_types.return_value = _active_patrol_types_listing("routine_patrol")
     mock_warehouse_client.get_patrol_observations_with_patrol_filter.return_value = (
         _make_patrol_observations_arrow_table()
     )
@@ -1330,6 +1337,90 @@ def test_get_patrol_observations_via_warehouse_client():
     assert isinstance(result, gpd.GeoDataFrame)
     assert "geometry" in result
     assert "patrol_type__value" in result
+
+
+class _ReadCalled(Exception):
+    """Stops a warehouse read at the call, so tests check its arguments without building a payload."""
+
+
+_WAREHOUSE_PATROL_READS = [
+    pytest.param(get_patrol_observations, "get_patrol_observations_with_patrol_filter", {}, id="observations"),
+    pytest.param(get_patrol_events, "get_patrols", {"event_types": []}, id="events"),
+    pytest.param(get_patrols, "get_patrols", {}, id="patrols"),
+]
+
+
+def _warehouse_with_patrol_types(method):
+    import pyarrow as pa
+
+    wh = MagicMock()
+    wh.get_patrol_types.return_value = pa.table(
+        {"id": ["id-a", "id-b"], "value": ["a", "b"], "display": ["A", "B"], "is_active": [True, False]}
+    )
+    getattr(wh, method).side_effect = _ReadCalled
+    return wh
+
+
+def _read_patrols(task_fn, extra, client, patrol_types):
+    task_fn(
+        client=client,
+        time_range=TimeRange(
+            since=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            until=datetime(2024, 3, 1, tzinfo=timezone.utc),
+            timezone=UTC_TIMEZONEINFO,
+        ),
+        patrol_types=patrol_types,
+        raise_on_empty=False,
+        **extra,
+    )
+
+
+@pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
+def test_warehouse_patrol_reads_drop_inactive_selected_types(task_fn, method, extra):
+    wh = _warehouse_with_patrol_types(method)
+    client = _source(api=MagicMock(server="https://site.pamdas.org"), warehouse=wh)
+
+    with pytest.raises(_ReadCalled):
+        _read_patrols(task_fn, extra, client, ["a", "b"])
+
+    assert getattr(wh, method).call_args.kwargs["patrol_type_value"] == ["a"]
+
+
+@pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
+def test_warehouse_patrol_reads_raise_when_all_selected_types_inactive(task_fn, method, extra):
+    wh = _warehouse_with_patrol_types(method)
+    client = _source(api=MagicMock(server="https://site.pamdas.org"), warehouse=wh)
+
+    with pytest.raises(
+        ValueError, match="None of the selected patrol types are still active on https://site.pamdas.org: 'b'"
+    ):
+        _read_patrols(task_fn, extra, client, ["b"])
+
+    getattr(wh, method).assert_not_called()
+
+
+@pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
+def test_warehouse_patrol_reads_raise_on_unknown_type(task_fn, method, extra):
+    wh = _warehouse_with_patrol_types(method)
+    client = _source(api=MagicMock(server="https://site.pamdas.org"), warehouse=wh)
+
+    with pytest.raises(ValueError, match="Patrol type\\(s\\) 'zzz' were not found"):
+        _read_patrols(task_fn, extra, client, ["zzz"])
+
+    getattr(wh, method).assert_not_called()
+
+
+@pytest.mark.parametrize("patrol_types", [[], None], ids=["empty", "none"])
+@pytest.mark.parametrize("task_fn, method, extra", _WAREHOUSE_PATROL_READS)
+def test_warehouse_patrol_reads_pass_empty_and_none_through(task_fn, method, extra, patrol_types):
+    wh = _warehouse_with_patrol_types(method)
+    client = _source(api=MagicMock(server="https://site.pamdas.org"), warehouse=wh)
+
+    with pytest.raises(_ReadCalled):
+        _read_patrols(task_fn, extra, client, patrol_types)
+
+    wh.get_patrol_types.assert_not_called()
+    assert getattr(wh, method).call_args.kwargs["patrol_type_value"] == patrol_types
 
 
 def test_get_patrol_observations_from_patrols_df_via_warehouse_client():
@@ -1388,6 +1479,7 @@ def test_get_subjectgroup_observations_via_warehouse_client_forwards_filter(filt
 def test_get_patrol_observations_via_warehouse_client_forwards_patrols_overlap_daterange(value):
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
+    mock_warehouse_client.get_patrol_types.return_value = _active_patrol_types_listing("routine_patrol")
     mock_warehouse_client.get_patrol_observations_with_patrol_filter.return_value = (
         _make_patrol_observations_arrow_table()
     )

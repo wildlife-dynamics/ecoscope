@@ -35,6 +35,14 @@ def _source(api=None, warehouse=None):
     return EarthRangerBackends(api=api if api is not None else MagicMock(), warehouse=warehouse)
 
 
+@pytest.fixture(autouse=True)
+def _patrol_types_pass_through(monkeypatch):
+    """These tests cover the read shapes; the patrol-type checks are tested in test_io_earthranger.py."""
+    monkeypatch.setattr(
+        "ecoscope.platform.tasks.io._earthranger._warehouse_patrol_type_values", lambda _backends, values: values
+    )
+
+
 @pytest.fixture
 def dwh_events_enabled(monkeypatch):
     """Pin DWH_EVENTS_ENABLED on, regardless of the ambient environment."""
