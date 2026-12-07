@@ -24,7 +24,7 @@ def _validate_df_columns_are_timezone_aware(df: pd.DataFrame, columns: list[str]
     """
     return all(
         (isinstance(dtype := df[col].dtype, pd.DatetimeTZDtype) and dtype.unit == "ns")
-        # An empty naive column passes, as it did under the former per-row check.
+        # A frame from an empty query has no tz on its dtype.
         or (len(df) == 0 and pd.api.types.is_datetime64_ns_dtype(df[col]))
         for col in columns
     )

@@ -405,7 +405,7 @@ def _events_with_display_names_frame():
 
 def _legacy_patrol_fill(df):
     df = _patrol_obs_optional_columns(df)
-    # The patrol-serial coercion that used to run as its own AfterValidator; idempotent on strings.
+    # Legacy serial coercion; idempotent on strings.
     df.patrol_serial_number = df.patrol_serial_number.apply(lambda x: str(int(x) if isinstance(x, float) else str(x)))
     return df
 
