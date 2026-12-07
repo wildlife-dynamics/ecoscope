@@ -21,37 +21,6 @@ from ecoscope.platform.tasks.transformation._sanitize import (
 )
 
 
-def _mixed() -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "i": [1, 2, 3, 4],
-            "f": [1.5, 2.5, np.nan, 4.0],
-            "dt": pd.date_range("2024-01-01", periods=4, freq="h"),
-            "b": [True, False, True, False],
-            "cat": pd.Categorical(["a", "b", "a", "c"]),
-            "spa": pd.array(["x", None, "z", "w"], dtype="string[pyarrow]"),
-            "spy": pd.array(["x", "y", None, "w"], dtype="string[python]"),
-            "lists": [[1, 2], [], None, ["a"]],
-            "dicts": [{"k": 1}, None, {"k": [1, 2]}, {}],
-            "sets": [{1, 2}, set(), None, {3}],
-            "bytes": [b"ab", "c", None, b"\xff"],
-            "int_none": [1, None, 3, 4],
-            "float_obj": pd.Series([1.5, 2.0, None, 3.25], dtype=object),
-            "bool_none": [True, None, False, None],
-            "int_str": [1, "two", 3, None],
-            "all_none": [None, None, None, None],
-        }
-    )
-
-
-MIXED = _mixed()
-MIXED_GEO = gpd.GeoDataFrame(
-    _mixed().set_axis([0, 0, 1, 2]),
-    geometry=[Point(0, 0), Point(1, 1), Point(2, 2), Point(3, 3)],
-    crs="EPSG:4326",
-)
-
-
 class TestIsNull:
     """Tests for _isnull helper function."""
 
@@ -476,8 +445,9 @@ class TestSanitizeForArrow:
 
 
 @pytest.mark.parametrize("cow", [False, True])
-@pytest.mark.parametrize("frame", [MIXED, MIXED_GEO], ids=["plain", "geo"])
-def test_sanitize_leaves_input_unchanged(cow, frame):
+@pytest.mark.parametrize("frame", ["mixed_df", "mixed_geo_df"], ids=["plain", "geo"])
+def test_sanitize_leaves_input_unchanged(cow, frame, request):
+    frame = request.getfixturevalue(frame)
     with pd.option_context("mode.copy_on_write", cow):
         before = frame.copy(deep=True)
         sanitize_keeping_geometry(frame)
@@ -497,19 +467,20 @@ def test_sanitize_skips_string_columns():
     assert sanitize_for_arrow(df)["s"].array is df["s"].array
 
 
-@pytest.mark.parametrize("frame", [MIXED, MIXED_GEO], ids=["plain", "geo"])
-def test_sanitize_keeping_geometry_is_idempotent(frame):
+@pytest.mark.parametrize("frame", ["mixed_df", "mixed_geo_df"], ids=["plain", "geo"])
+def test_sanitize_keeping_geometry_is_idempotent(frame, request):
+    frame = request.getfixturevalue(frame)
     once = sanitize_keeping_geometry(frame)
     assert digest_dataframe(sanitize_keeping_geometry(once)) == digest_dataframe(once)
 
 
-def test_sanitize_output_digest_is_pinned():
+def test_sanitize_output_digest_is_pinned(mixed_df, mixed_geo_df):
     # Recorded before sanitize stopped deep-copying; the output must not move.
     plain = "96ef3acceeb43efa96cc57a05d78d93cdabab87673ca95da4e5b907796fa9b83"
-    assert digest_dataframe(sanitize_for_arrow(MIXED)) == plain
-    assert digest_dataframe(sanitize_keeping_geometry(MIXED)) == plain
+    assert digest_dataframe(sanitize_for_arrow(mixed_df)) == plain
+    assert digest_dataframe(sanitize_keeping_geometry(mixed_df)) == plain
     assert (
-        digest_dataframe(sanitize_keeping_geometry(MIXED_GEO))
+        digest_dataframe(sanitize_keeping_geometry(mixed_geo_df))
         == "a5da55ce5570ba2c3d4467bef95061cfa31d46664b4d3fea802d35425b630960"
     )
 

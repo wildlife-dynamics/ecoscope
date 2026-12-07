@@ -14,7 +14,6 @@ from ecoscope.platform.tasks.transformation._sql_query import (
     apply_sql_query,
     validate_sql_query,
 )
-from tests.platform.tasks.test_sanitize import MIXED_GEO
 
 
 class TestValidateSQLQuery:
@@ -562,9 +561,9 @@ def test_empty_query_returns_input_untouched(sanitize, geo):
     assert apply_sql_query(df, "  ", sanitize=sanitize) is df
 
 
-def test_empty_query_then_persist_writes_same_files(tmp_path):
+def test_empty_query_then_persist_writes_same_files(tmp_path, mixed_geo_df):
     """Skipping sanitize on an empty query is safe because persisting re-sanitizes."""
-    df = MIXED_GEO
+    df = mixed_geo_df
     via_query = persist_df_wrapper(
         df=apply_sql_query(df, ""), root_path=str(tmp_path / "a"), filetypes=["csv", "parquet"], sanitize=True
     )
