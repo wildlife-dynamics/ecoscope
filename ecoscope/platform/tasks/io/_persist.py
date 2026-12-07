@@ -13,7 +13,12 @@ from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame
 from ecoscope.platform.codecs import digest_dataframe, has_geometry
 from ecoscope.platform.indexes import CompositeFilter
-from ecoscope.platform.serde import _persist_bytes, _persist_stream, _persist_text, _read_path_if_file_exists
+from ecoscope.platform.serde import (
+    _persist_bytes,
+    _persist_stream,
+    _persist_text,
+    _read_path_if_file_exists,
+)
 from ecoscope.platform.tasks.transformation._sanitize import sanitize_for_arrow
 
 
@@ -319,18 +324,10 @@ def _persist_df(
             gdf = gpd.GeoDataFrame(df)
             gdf.to_file(buffer, driver="GPKG")
             return _persist_bytes(buffer.getvalue(), root_path, target)
-        case "geoparquet":
-            buffer = io.BytesIO()
-            gdf = gpd.GeoDataFrame(df)
-            gdf.to_parquet(buffer, index=False)
-            return _persist_bytes(buffer.getvalue(), root_path, target)
-        case "parquet":
-            buffer = io.BytesIO()
-            if has_geometry(df):
-                gpd.GeoDataFrame(df).to_parquet(buffer, index=False)
-            else:
-                df.to_parquet(buffer, index=False)
-            return _persist_bytes(buffer.getvalue(), root_path, target)
+        case "geoparquet" | "parquet":
+            # geoparquet without geometry was rejected above, so geometry decides the encoder.
+            frame = gpd.GeoDataFrame(df) if has_geometry(df) else df
+            return _persist_stream(root_path, target, lambda f: frame.to_parquet(f, index=False), binary=True)
         case "geojson":
             gdf = gpd.GeoDataFrame(df)
             return _persist_text(gdf.to_json(), root_path, target)

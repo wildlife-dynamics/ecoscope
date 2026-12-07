@@ -642,3 +642,34 @@ def test_persist_df_csv_streams_without_whole_text(tmp_path):
     finally:
         tracemalloc.stop()
     assert peak < 0.5 * df.memory_usage(deep=True).sum()
+
+
+def _plain_frame():
+    return pd.DataFrame({"a": [1, 2, 3], "b": ["x", "=y", None]})
+
+
+def _buffered_parquet(df, filetype):
+    buf = io.BytesIO()
+    if filetype == "geoparquet" or isinstance(df, gpd.GeoDataFrame):
+        gpd.GeoDataFrame(df).to_parquet(buf, index=False)
+    else:
+        df.to_parquet(buf, index=False)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "make, filetype",
+    [(_plain_frame, "parquet"), (_geo_frame, "parquet"), (_geo_frame, "geoparquet")],
+)
+def test_persist_df_parquet_bytes_match_buffered_encoding(tmp_path, make, filetype):
+    df = make()
+    dst = persist_df(df, str(tmp_path), "out", filetype)
+    assert Path(dst).read_bytes() == _buffered_parquet(df, filetype)
+
+
+@pytest.mark.parametrize("make", [_plain_frame, _geo_frame])
+def test_persist_df_parquet_does_not_buffer(tmp_path, make):
+    df = make()
+    with mock.patch("ecoscope.platform.tasks.io._persist.io.BytesIO", side_effect=AssertionError("buffered")):
+        dst = persist_df(df, str(tmp_path), "out", "parquet")
+    assert pq.read_table(dst).num_rows == len(df)
