@@ -1,4 +1,6 @@
+import io
 import os
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +10,7 @@ from ecoscope.platform.serde import (
     _gs_url_to_https_url,
     _my_content_type,
     _persist_bytes,
+    _persist_stream,
     _persist_text,
     _read_path_if_file_exists,
 )
@@ -144,3 +147,79 @@ def test_persist_bytes_always_overwrites(tmp_path) -> None:
 
     with open(dst, "rb") as f:
         assert f.read() == b"second"
+
+
+def test_persist_stream_text_matches_persist_text(tmp_path) -> None:
+    root = str(tmp_path / "out")
+    a = _persist_text("é,1\nb,2\n", root, "a.csv")
+    b = _persist_stream(root, "b.csv", lambda f: f.write("é,1\nb,2\n"), binary=False)
+    assert Path(a).read_bytes() == Path(b).read_bytes()
+    assert b == os.path.join(root, "b.csv")
+
+
+def test_persist_stream_bytes(tmp_path) -> None:
+    dst = _persist_stream(str(tmp_path), "x.bin", lambda f: f.write(b"\x00\x01"), binary=True)
+    assert Path(dst).read_bytes() == b"\x00\x01"
+
+
+def test_persist_stream_overwrites(tmp_path) -> None:
+    _persist_stream(str(tmp_path), "x.bin", lambda f: f.write(b"old-longer"), binary=True)
+    dst = _persist_stream(str(tmp_path), "x.bin", lambda f: f.write(b"new"), binary=True)
+    assert Path(dst).read_bytes() == b"new"
+
+
+def test_persist_stream_failure_leaves_no_file(tmp_path) -> None:
+    def boom(f):
+        f.write("partial")
+        raise RuntimeError("killed")
+
+    with pytest.raises(ValueError, match="Failed to write text") as e:
+        _persist_stream(str(tmp_path), "x.csv", boom, binary=False)
+    assert isinstance(e.value.__cause__, RuntimeError)
+    assert list(tmp_path.iterdir()) == []
+    assert _read_path_if_file_exists(str(tmp_path), "x.csv") is None
+
+
+def test_persist_stream_failure_when_target_is_dir(tmp_path) -> None:
+    os.makedirs(tmp_path / "x.bin")
+    with pytest.raises(ValueError, match="Failed to write bytes"):
+        _persist_stream(str(tmp_path), "x.bin", lambda f: f.write(b"d"), binary=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.bin"]
+
+
+class _FakeCloudPath:
+    def __init__(self) -> None:
+        self.modes: list[str] = []
+        self.unlinked = False
+        self.buffer: io.StringIO | io.BytesIO | None = None
+
+    def open(self, mode: str, **kwargs):
+        self.modes.append(mode)
+        self.buffer = io.BytesIO() if "b" in mode else io.StringIO()
+        return self.buffer
+
+    def unlink(self, missing_ok: bool = False) -> None:
+        assert missing_ok
+        self.unlinked = True
+
+
+def test_persist_stream_cloud_success(monkeypatch) -> None:
+    fake = _FakeCloudPath()
+    read_path = "https://storage.googleapis.com/bucket/dir/x.csv"
+    monkeypatch.setattr(serde, "_get_path", lambda root, name: (fake, read_path))
+    assert _persist_stream("gs://bucket/dir", "x.csv", lambda f: f.write("a"), binary=False) == read_path
+    assert fake.modes == ["w"]
+    assert not fake.unlinked
+
+
+def test_persist_stream_cloud_failure_removes_object(monkeypatch) -> None:
+    fake = _FakeCloudPath()
+    monkeypatch.setattr(serde, "_get_path", lambda root, name: (fake, "https://x"))
+
+    def boom(f):
+        f.write("partial")
+        raise RuntimeError("killed")
+
+    with pytest.raises(ValueError, match="Failed to write text"):
+        _persist_stream("gs://bucket/dir", "x.csv", boom, binary=False)
+    assert fake.unlinked is True

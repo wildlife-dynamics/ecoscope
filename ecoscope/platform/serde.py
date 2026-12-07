@@ -1,7 +1,9 @@
+import contextlib
 import mimetypes
 import os
+import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any, Callable
 from urllib.parse import quote, urlparse
 
 
@@ -99,5 +101,36 @@ def _persist_bytes(data: bytes, root_path: str, filename: str) -> str:
         write_path.write_bytes(data)
     except Exception as e:
         raise ValueError(f"Failed to write bytes to {write_path}") from e
+
+    return read_path
+
+
+def _persist_stream(root_path: str, filename: str, write: Callable[[IO[Any]], None], *, binary: bool) -> str:
+    """Persist whatever `write` writes to the handle it is given; returns the read path.
+
+    The handle is opened like `_persist_text`/`_persist_bytes` open theirs, so the bytes match.
+    """
+    write_path, read_path = _get_path(root_path, filename)
+    mode, encoding, kind = ("wb", None, "bytes") if binary else ("w", "utf-8", "text")
+
+    # A stream can die mid-write, and a partial file at a content-addressed name
+    # would be served by the next existence check, so never leave one behind.
+    if isinstance(write_path, Path):
+        tmp_path = write_path.with_name(f".{filename}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp_path, mode, encoding=encoding) as f:
+                write(f)
+            os.replace(tmp_path, write_path)
+        except Exception as e:
+            tmp_path.unlink(missing_ok=True)
+            raise ValueError(f"Failed to write {kind} to {write_path}") from e
+    else:
+        try:
+            with write_path.open(mode, encoding=encoding) as f:
+                write(f)
+        except Exception as e:
+            with contextlib.suppress(Exception):
+                write_path.unlink(missing_ok=True)
+            raise ValueError(f"Failed to write {kind} to {write_path}") from e
 
     return read_path
