@@ -1,14 +1,18 @@
+import csv
+import io
+import tracemalloc
 from pathlib import Path
 from unittest import mock
 
 import geopandas as gpd  # type: ignore[import-untyped]
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 from shapely.geometry import Point
 
 from ecoscope.platform.tasks.io import persist_df, persist_df_wrapper
-from ecoscope.platform.tasks.io._persist import _hash_df
+from ecoscope.platform.tasks.io._persist import _hash_df, _neutralize_csv_formulas
 
 
 def test_persist_df_auto_filename_hashable(tmp_path):
@@ -573,3 +577,68 @@ def test_persist_df_sanitize_stringifies_nested_and_mixed(tmp_path):
 def test_persist_df_wrapper_columns(tmp_path, abc_df):
     (dst,) = persist_df_wrapper(df=abc_df, root_path=str(tmp_path), filetypes=["parquet"], columns=["B"])
     assert list(pd.read_parquet(dst).columns) == ["B"]
+
+
+def _legacy_csv_bytes(df):
+    buf = io.StringIO()
+    _neutralize_csv_formulas(df).to_csv(buf, quoting=csv.QUOTE_ALL)
+    return buf.getvalue().encode("utf-8")
+
+
+def _midnight_chunk_frame():
+    # 50 columns -> pandas writes CSV in 2_000-row chunks and formats dates per chunk.
+    n = 6_000
+    rng = np.random.default_rng(0)
+    data: dict = {f"n{i}": rng.integers(0, 100, n) for i in range(43)}
+    stamps = pd.date_range("2020-01-01", periods=n, freq="D")
+    data["when"] = stamps.where(np.arange(n) < 2_000, stamps + pd.Timedelta(hours=5))
+    days = pd.to_timedelta(np.arange(n), unit="D")
+    data["span"] = days.where(np.arange(n) < 2_000, days + pd.Timedelta(minutes=7))
+    formulas = np.array(["=1+1", "-x", "@A", "plain", "é ü"], dtype=object)
+    data["text"] = formulas[np.arange(n) % 5]
+    data["text"][1_999:2_002] = ["=SUM(A1)", "+1", "\tx"]
+    data["cat"] = pd.Categorical(np.where(np.arange(n) % 2, "=cat", "dog"))
+    data["missing"] = np.where(np.arange(n) % 3 == 0, None, "v").astype(object)
+    data["nan"] = np.where(np.arange(n) % 4 == 0, np.nan, 1.5)
+    data["=lbl"] = np.arange(n)
+    df = pd.DataFrame(data)
+    df.index.name = "+idx"
+    assert len(df.columns) == 50
+    return df
+
+
+def _geo_frame():
+    return gpd.GeoDataFrame({"name": ["=a", "b"]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
+
+
+def _multiindex_frame():
+    idx = pd.MultiIndex.from_tuples([("=a", 1), ("b", 2)], names=["k", "-n"])
+    return pd.DataFrame({"v": [1, 2]}, index=idx)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(_midnight_chunk_frame, id="midnight-chunk"),
+        pytest.param(_geo_frame, id="geo"),
+        pytest.param(_multiindex_frame, id="multiindex"),
+        pytest.param(lambda: pd.DataFrame({"a": []}), id="empty"),
+        pytest.param(lambda: pd.DataFrame({"a": np.arange(200_000)}), id="exact-chunk"),
+    ],
+)
+def test_persist_df_csv_bytes_match_unchunked_encoding(tmp_path, make):
+    df = make()
+    dst = persist_df(df, str(tmp_path), "out", "csv")
+    assert Path(dst).read_bytes() == _legacy_csv_bytes(df)
+
+
+def test_persist_df_csv_streams_without_whole_text(tmp_path):
+    n = 100_000
+    df = pd.DataFrame({f"s{i}": [f"value-{i}-{j}" for j in range(n)] for i in range(10)})
+    tracemalloc.start()
+    try:
+        persist_df(df, str(tmp_path), "big", "csv")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 0.5 * df.memory_usage(deep=True).sum()

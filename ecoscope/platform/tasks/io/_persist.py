@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import IO, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -13,7 +13,7 @@ from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame
 from ecoscope.platform.codecs import digest_dataframe, has_geometry
 from ecoscope.platform.indexes import CompositeFilter
-from ecoscope.platform.serde import _persist_bytes, _persist_text, _read_path_if_file_exists
+from ecoscope.platform.serde import _persist_bytes, _persist_stream, _persist_text, _read_path_if_file_exists
 from ecoscope.platform.tasks.transformation._sanitize import sanitize_for_arrow
 
 
@@ -269,6 +269,19 @@ def _neutralize_csv_formulas(df: AnyDataFrame) -> AnyDataFrame:
     return out
 
 
+# Mirrors pandas' default CSV chunking (`_DEFAULT_CHUNKSIZE_CELLS`). pandas picks the
+# date/timedelta format per chunk, so any other slice size changes the bytes.
+_CSV_CELLS_PER_CHUNK = 100_000
+
+
+def _write_csv(df: AnyDataFrame, handle: IO[str]) -> None:
+    """Write `df` as CSV one pandas chunk at a time, neutralising formulas per slice."""
+    rows = max(_CSV_CELLS_PER_CHUNK // max(len(df.columns), 1), 1)
+    for start in range(0, max(len(df), 1), rows):
+        part = _neutralize_csv_formulas(cast(AnyDataFrame, df.iloc[start : start + rows]))
+        part.to_csv(handle, quoting=csv.QUOTE_ALL, header=start == 0, chunksize=rows)
+
+
 def _persist_df(
     df: AnyDataFrame,
     root_path: str,
@@ -300,9 +313,7 @@ def _persist_df(
 
     match filetype:
         case "csv":
-            csv_buffer = io.StringIO()
-            _neutralize_csv_formulas(df).to_csv(csv_buffer, quoting=csv.QUOTE_ALL)
-            return _persist_text(csv_buffer.getvalue(), root_path, target)
+            return _persist_stream(root_path, target, lambda f: _write_csv(df, f), binary=False)
         case "gpkg":
             buffer = io.BytesIO()
             gdf = gpd.GeoDataFrame(df)
