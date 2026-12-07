@@ -19,7 +19,7 @@ from ecoscope.platform.serde import (
     _persist_text,
     _read_path_if_file_exists,
 )
-from ecoscope.platform.tasks.transformation._sanitize import sanitize_for_arrow
+from ecoscope.platform.tasks.transformation._sanitize import sanitize_keeping_geometry
 
 
 # TODO: Unlike the tasks in `._earthranger`, this is not tagged with `tags=["io"]`,
@@ -188,7 +188,7 @@ def persist_df(
     """
     df = _select_columns(df, columns)
     if sanitize:
-        df = _sanitize(df)
+        df = sanitize_keeping_geometry(df)
     return _persist_df(df, root_path, filename, filetype, content_addressed=not filename)
 
 
@@ -205,22 +205,6 @@ def _select_columns(df: AnyDataFrame, columns: list[str] | None) -> AnyDataFrame
     if missing := [c for c in columns if c not in df.columns]:
         raise ValueError(f"columns not found in dataframe: {missing}")
     return cast(AnyDataFrame, df[columns])
-
-
-def _sanitize(df: AnyDataFrame) -> AnyDataFrame:
-    """Apply `sanitize_for_arrow` to `df`'s attributes, keeping any geometry column intact."""
-    import geopandas as gpd  # type: ignore[import-untyped]
-
-    if not isinstance(df, gpd.GeoDataFrame):
-        return cast(AnyDataFrame, sanitize_for_arrow(df))
-    geom_name = df.geometry.name
-    attrs = df.drop(columns=[geom_name])
-    attrs = cast(gpd.GeoDataFrame, sanitize_for_arrow(attrs))
-    # Reattach geometry positionally rather than via `.join`.
-    # which aligns on the index, and creates duplication in
-    # cases where frames carry non-unique indexes
-    attrs[geom_name] = df[geom_name].to_numpy()
-    return cast(AnyDataFrame, gpd.GeoDataFrame(attrs, geometry=geom_name, crs=df.geometry.crs))
 
 
 def _filetype_extension(filetype: FileType) -> str:
@@ -435,7 +419,7 @@ def persist_df_wrapper(
         filetypes = ["csv"]
     df_new = _select_columns(df, columns)
     if sanitize:
-        df_new = _sanitize(df_new)
+        df_new = sanitize_keeping_geometry(df_new)
 
     filehash = _hash_df(df_new)
     filename = f"{filename_prefix}_{filehash}" if filename_prefix else filehash
