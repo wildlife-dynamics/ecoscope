@@ -1,4 +1,5 @@
 import datetime
+import logging
 from importlib.resources import files
 
 import geopandas as gpd  # type: ignore[import-untyped]
@@ -8,6 +9,7 @@ import pytest
 import shapely
 from pydantic import TypeAdapter, ValidationError
 from wt_registry import get_registry
+from wt_task import task
 
 from ecoscope.platform.tasks.preprocessing import (
     TrajectorySegmentFilter,
@@ -17,6 +19,7 @@ from ecoscope.platform.tasks.preprocessing import (
     process_relocations,
     relocations_to_trajectory,
 )
+from ecoscope.platform.tasks.skip import any_is_empty_df
 from ecoscope.platform.tasks.transformation._filtering import Coordinate
 
 # Degrees of longitude stepped per hourly fix, keyed by the test subject id below;
@@ -85,7 +88,7 @@ def test_relocations_to_trajectory():
     pd.testing.assert_frame_equal(result, cached)
 
 
-def test_relocations_to_trajectory_filter_clears_all():
+def test_relocations_to_trajectory_filter_clears_all(caplog):
     example_input_df_path = (
         files("ecoscope.platform.tasks.preprocessing") / "process-relocations.example-return.parquet"
     )
@@ -100,8 +103,32 @@ def test_relocations_to_trajectory_filter_clears_all():
         max_speed_kmhr=0.02,
     )
 
-    with pytest.raises(ValueError, match="No Trajectory data left after applying segment filter"):
-        relocations_to_trajectory(input_df, trajectory_segment_filter=trajectory_segment_filter)
+    with caplog.at_level(logging.WARNING):
+        result = relocations_to_trajectory(input_df, trajectory_segment_filter=trajectory_segment_filter)
+    assert result.empty
+    assert {"groupby_col", "segment_start", "segment_end", "junk_status", "geometry"} <= set(result.columns)
+    assert result.crs == input_df.crs
+    assert "Segment filter removed all" in caplog.text and "'max_length_meters': 0.002" in caplog.text
+
+
+def test_relocations_to_trajectory_all_singles_validated_is_skippable():
+    example_input_df_path = (
+        files("ecoscope.platform.tasks.preprocessing") / "process-relocations.example-return.parquet"
+    )
+    singles = gpd.read_parquet(example_input_df_path).groupby("groupby_col").head(1)
+    # Validated, so the TrajectoryGDF return check that runs in workflows applies.
+    result = task(relocations_to_trajectory).validate().call(relocations=singles)
+    assert result.empty
+    assert any_is_empty_df(result)
+
+
+def test_relocations_to_trajectory_all_singles_with_overrides_is_empty(caplog):
+    one_fix_each = _relocs({"ele": "elephant", "heli": "helicopter"}).groupby("groupby_col").head(1)
+    overrides = [TrajectorySegmentFilterOverride(key="helicopter", filter=TrajectorySegmentFilter(max_speed_kmhr=300))]
+    with caplog.at_level(logging.WARNING):
+        out = relocations_to_trajectory(one_fix_each, TrajectorySegmentFilter(), overrides, "subject_subtype")
+    assert out.empty and "extra__subject_subtype" in out.columns
+    assert "no subject has two or more relocations" in caplog.text
 
 
 def test_traj_segment_filter_minimum_values():
