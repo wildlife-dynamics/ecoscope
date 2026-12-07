@@ -17,15 +17,15 @@ from ecoscope.platform.annotations import (
 )
 
 
-def _validate_df_columns_are_timezone_aware(df: pd.DataFrame, columns: list[str]):
+def _validate_df_columns_are_timezone_aware(df: pd.DataFrame, columns: list[str]) -> bool:
     """
     Validate that the given df columns are timezone aware timestamps,
     while remaining agnostic of the specific timezone.
     """
     return all(
-        # First check we actually have timestamps via the column dtype
-        # Then check that all timestamps in the column are timezone aware
-        pd.api.types.is_datetime64_ns_dtype(df[col]) and df[col].apply(lambda x: x.tzinfo is not None).all()
+        (isinstance(df[col].dtype, pd.DatetimeTZDtype) and df[col].dtype.unit == "ns")
+        # An empty naive column passes, as it did under the former per-row check.
+        or (len(df) == 0 and pd.api.types.is_datetime64_ns_dtype(df[col]))
         for col in columns
     )
 

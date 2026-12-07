@@ -25,6 +25,7 @@ from ecoscope.platform.schemas import (
     _events_optional_columns,
     _patrol_obs_optional_columns,
     _subject_group_obs_optional_columns,
+    _validate_df_columns_are_timezone_aware,
 )
 
 
@@ -475,3 +476,23 @@ def test_union_failed_member_does_not_leak_columns():
 def test_empty_frame_falls_through_to_empty_member():
     out = TypeAdapter(SubjectGroupObservationsGDF | EmptyDataFrame).validate_python(gpd.GeoDataFrame())
     assert out.empty
+
+
+_TIMES = ["2024-01-01", "2025-01-01"]
+
+
+@pytest.mark.parametrize(
+    "column, expected",
+    [
+        pytest.param(pd.to_datetime(_TIMES, utc=True), True, id="tz-aware"),
+        pytest.param(pd.to_datetime(_TIMES), False, id="naive"),
+        pytest.param(pd.Series(list(pd.to_datetime(_TIMES, utc=True)), dtype=object), False, id="object-of-aware"),
+        pytest.param(pd.Series(pd.to_datetime(_TIMES, utc=True)).astype("datetime64[us, UTC]"), False, id="aware-us"),
+        pytest.param(pd.Series([], dtype="datetime64[ns]"), True, id="empty-naive"),
+    ],
+)
+def test_timezone_aware_check_is_a_dtype_check(column, expected, mocker):
+    df = pd.DataFrame({"t": column})
+    spy = mocker.spy(pd.Series, "apply")
+    assert _validate_df_columns_are_timezone_aware(df, ["t"]) is expected
+    assert spy.call_count == 0
