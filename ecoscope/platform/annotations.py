@@ -1,9 +1,11 @@
 import functools
 from typing import Annotated, Any, Callable, ParamSpec, TypeVar, Union, get_args, get_origin
 
+import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pa_typing
+from geopandas.array import GeometryArray, GeometryDtype  # type: ignore[import-untyped]
 from pandera.errors import SchemaError, SchemaInitError
 from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.fields import FieldInfo
@@ -103,9 +105,15 @@ def _validate_frame(obj: Any, schema_model: type[pa.DataFrameModel]) -> pd.DataF
         schema = schema_model.to_schema()
     except SchemaInitError as exc:
         raise ValueError(f"{schema_model.__name__} cannot be converted to a DataFrameSchema:\n{exc}") from exc
-    data = pa_typing.DataFrame.from_format(obj, schema_model.__config__)
+    data = pa_typing.DataFrame.from_format(obj, schema_model.__config__).copy(deep=False)
+    if isinstance(data, gpd.GeoDataFrame):
+        # The CRS lives on the GeometryArray, which a shallow copy shares; a fresh array over
+        # the same buffer keeps set_crs/.crs on the output off the caller.
+        for col in data.columns[data.dtypes == GeometryDtype()]:
+            arr = data[col].values
+            data[col] = GeometryArray(arr._data, crs=arr.crs)
     try:
-        valid = schema.validate(data.copy(deep=False), inplace=True)
+        valid = schema.validate(data, inplace=True)
     except SchemaError as exc:
         raise ValueError(str(exc)) from exc
     return pa_typing.DataFrame.to_format(valid, schema_model.__config__)
@@ -115,7 +123,8 @@ class _ShallowCopyValidation:
     """Replaces pandera's pydantic validation of `pa_typing.DataFrame[Schema]`.
 
     A shallow copy is enough: pandera's defaults, coercion and missing columns replace whole
-    columns, and copy-on-write (turned on in `ecoscope.platform`) keeps in-place writes off the caller.
+    columns, copy-on-write (turned on in `ecoscope.platform`) keeps in-place writes off the caller,
+    and each geometry column gets its own GeometryArray so CRS changes stay off it too.
     """
 
     def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> cs.CoreSchema:

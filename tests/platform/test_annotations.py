@@ -246,3 +246,10 @@ def test_geodataframe_keeps_type_crs_and_attrs():
     assert out.crs == df.crs
     assert out.attrs == {"k": "v"}
     pd.testing.assert_frame_equal(df, snapshot)
+
+    out.set_crs(3857, allow_override=True, inplace=True)
+    assert df.crs == "EPSG:4326"
+    out = TypeAdapter(AnyGeoDataFrame).validate_python(df)
+    with pytest.warns(FutureWarning):
+        out.crs = "EPSG:3857"
+    assert df.crs == "EPSG:4326"
