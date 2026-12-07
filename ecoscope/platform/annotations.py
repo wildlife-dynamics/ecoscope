@@ -111,7 +111,7 @@ def _validate_frame(obj: Any, schema_model: type[pa.DataFrameModel]) -> pd.DataF
         # the same buffer keeps set_crs/.crs on the output off the caller.
         for col in data.columns[data.dtypes == GeometryDtype()]:
             arr = data[col].values
-            data[col] = GeometryArray(arr._data, crs=arr.crs)
+            data[col] = GeometryArray(arr.to_numpy(), crs=arr.crs)
     try:
         valid = schema.validate(data, inplace=True)
     except SchemaError as exc:

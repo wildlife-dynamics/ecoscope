@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -7,6 +8,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pa_typing
 import pytest
+from geopandas.array import GeometryArray
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from shapely.geometry import Point
 from wt_registry.jsonschema import jsonschema_from_task_func
@@ -253,3 +255,18 @@ def test_geodataframe_keeps_type_crs_and_attrs():
     with pytest.warns(FutureWarning):
         out.crs = "EPSG:3857"
     assert df.crs == "EPSG:4326"
+
+
+def test_geodataframe_validation_avoids_geopandas_private_attrs(monkeypatch):
+    # A geopandas rename of GeometryArray._data must not break validation of every GeoDataFrame.
+    real_getattribute = GeometryArray.__getattribute__
+
+    def getattribute(self, name):
+        if name == "_data" and sys._getframe(1).f_globals.get("__name__") == "ecoscope.platform.annotations":
+            raise AttributeError(name)
+        return real_getattribute(self, name)
+
+    monkeypatch.setattr(GeometryArray, "__getattribute__", getattribute)
+    df = gpd.GeoDataFrame({"v": [1]}, geometry=[Point(0, 0)], crs="EPSG:4326")
+    out = TypeAdapter(AnyGeoDataFrame).validate_python(df)
+    assert out.crs == df.crs
