@@ -23,7 +23,7 @@ def _validate_df_columns_are_timezone_aware(df: pd.DataFrame, columns: list[str]
     while remaining agnostic of the specific timezone.
     """
     return all(
-        (isinstance(df[col].dtype, pd.DatetimeTZDtype) and df[col].dtype.unit == "ns")
+        (isinstance(dtype := df[col].dtype, pd.DatetimeTZDtype) and dtype.unit == "ns")
         # An empty naive column passes, as it did under the former per-row check.
         or (len(df) == 0 and pd.api.types.is_datetime64_ns_dtype(df[col]))
         for col in columns
