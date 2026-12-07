@@ -70,7 +70,8 @@ def _warehouse_patrol_type_values(
     from ecoscope.io.earthranger_utils import select_active_patrol_type_values
 
     selected = [patrol_types] if isinstance(patrol_types, str) else patrol_types
-    site = getattr(backends.api, "server", None) or backends.api.service_root
+    assert backends.warehouse is not None, "only called on the warehouse branches"
+    site = getattr(backends.api, "server", None) or getattr(backends.api, "service_root", None) or "EarthRanger"
     return select_active_patrol_type_values(selected, backends.warehouse.get_patrol_types().to_pandas(), site)
 
 
