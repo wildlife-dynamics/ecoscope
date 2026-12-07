@@ -21,8 +21,6 @@ from ecoscope.platform.tasks.preprocessing import (
 )
 from ecoscope.platform.tasks.skip import any_is_empty_df
 from ecoscope.platform.tasks.transformation._filtering import Coordinate
-from ecoscope.relocations import Relocations
-from ecoscope.trajectory import Trajectory
 
 # Degrees of longitude stepped per hourly fix, keyed by the test subject id below;
 # at the equator this gives ~1.1 km/h ("ele") and ~111 km/h ("heli").
@@ -105,15 +103,12 @@ def test_relocations_to_trajectory_filter_clears_all(caplog):
         max_speed_kmhr=0.02,
     )
 
-    n_segments = len(Trajectory.from_relocations(Relocations(gdf=input_df)).gdf)
-    assert n_segments > 0
-
     with caplog.at_level(logging.WARNING):
         result = relocations_to_trajectory(input_df, trajectory_segment_filter=trajectory_segment_filter)
     assert result.empty
     assert {"groupby_col", "segment_start", "segment_end", "junk_status", "geometry"} <= set(result.columns)
     assert result.crs == input_df.crs
-    assert f"Segment filter removed all {n_segments} track segments" in caplog.text
+    assert "Segment filter removed all 8926 track segments" in caplog.text
     assert "'max_length_meters': 0.002" in caplog.text
 
 
