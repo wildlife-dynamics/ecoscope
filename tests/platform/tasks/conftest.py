@@ -104,3 +104,15 @@ def mixed_geo_df(mixed_df):
         geometry=[Point(0, 0), Point(1, 1), Point(2, 2), Point(3, 3)],
         crs="EPSG:4326",
     )
+
+
+@pytest.fixture
+def dwh_events_enabled(monkeypatch):
+    """Pin DWH_EVENTS_ENABLED on, regardless of the ambient environment."""
+    monkeypatch.setenv("DWH_EVENTS_ENABLED", "true")
+
+
+# Marks a test as exercising the DWH-backed event or patrol path, and pins the kill
+# switch on for it: a deployment-style DWH_EVENTS_ENABLED=false in the developer's or
+# CI's environment must not silently reroute these to the ER API and fail them.
+requires_dwh_events = pytest.mark.usefixtures("dwh_events_enabled")
