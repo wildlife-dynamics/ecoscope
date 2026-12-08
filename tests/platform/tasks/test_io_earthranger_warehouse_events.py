@@ -194,10 +194,12 @@ def _empty_events_arrow_table():
 
 
 def _assert_valid_events_gdf(df):
-    """Run the EventGDF AfterValidator chain enforced at the task boundary."""
-    from ecoscope.platform.schemas import _events_optional_columns, _events_strict
+    """Run the EventGDF validation enforced at the task boundary."""
+    from pydantic import TypeAdapter
 
-    return _events_strict(_events_optional_columns(df))
+    from ecoscope.platform.schemas import EventGDF
+
+    return TypeAdapter(EventGDF).validate_python(df)
 
 
 _EVENT_TIME_RANGE = TimeRange(
