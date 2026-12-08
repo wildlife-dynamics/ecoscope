@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import IO, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -13,8 +13,13 @@ from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame
 from ecoscope.platform.codecs import digest_dataframe, has_geometry
 from ecoscope.platform.indexes import CompositeFilter
-from ecoscope.platform.serde import _persist_bytes, _persist_text, _read_path_if_file_exists
-from ecoscope.platform.tasks.transformation._sanitize import sanitize_for_arrow
+from ecoscope.platform.serde import (
+    _persist_bytes,
+    _persist_stream,
+    _persist_text,
+    _read_path_if_file_exists,
+)
+from ecoscope.platform.tasks.transformation._sanitize import sanitize_keeping_geometry
 
 
 # TODO: Unlike the tasks in `._earthranger`, this is not tagged with `tags=["io"]`,
@@ -183,7 +188,7 @@ def persist_df(
     """
     df = _select_columns(df, columns)
     if sanitize:
-        df = _sanitize(df)
+        df = sanitize_keeping_geometry(df)
     return _persist_df(df, root_path, filename, filetype, content_addressed=not filename)
 
 
@@ -200,22 +205,6 @@ def _select_columns(df: AnyDataFrame, columns: list[str] | None) -> AnyDataFrame
     if missing := [c for c in columns if c not in df.columns]:
         raise ValueError(f"columns not found in dataframe: {missing}")
     return cast(AnyDataFrame, df[columns])
-
-
-def _sanitize(df: AnyDataFrame) -> AnyDataFrame:
-    """Apply `sanitize_for_arrow` to `df`'s attributes, keeping any geometry column intact."""
-    import geopandas as gpd  # type: ignore[import-untyped]
-
-    if not isinstance(df, gpd.GeoDataFrame):
-        return cast(AnyDataFrame, sanitize_for_arrow(df))
-    geom_name = df.geometry.name
-    attrs = df.drop(columns=[geom_name])
-    attrs = cast(gpd.GeoDataFrame, sanitize_for_arrow(attrs))
-    # Reattach geometry positionally rather than via `.join`.
-    # which aligns on the index, and creates duplication in
-    # cases where frames carry non-unique indexes
-    attrs[geom_name] = df[geom_name].to_numpy()
-    return cast(AnyDataFrame, gpd.GeoDataFrame(attrs, geometry=geom_name, crs=df.geometry.crs))
 
 
 def _filetype_extension(filetype: FileType) -> str:
@@ -269,6 +258,26 @@ def _neutralize_csv_formulas(df: AnyDataFrame) -> AnyDataFrame:
     return out
 
 
+# Mirrors pandas' default CSV chunking (`_DEFAULT_CHUNKSIZE_CELLS`). pandas picks the
+# date/timedelta format per chunk, so any other slice size changes the bytes.
+_CSV_CELLS_PER_CHUNK = 100_000
+
+
+def _write_csv(df: AnyDataFrame, handle: IO[str]) -> None:
+    """Write `df` as CSV one pandas chunk at a time, neutralising formulas per slice."""
+    import pandas as pd
+
+    if isinstance(df.index, pd.MultiIndex):
+        # pandas formats MultiIndex levels whole, but a slice prunes its levels first,
+        # so per-slice writes could pick a different date format; write it in one go.
+        _neutralize_csv_formulas(df).to_csv(handle, quoting=csv.QUOTE_ALL)
+        return
+    rows = max(_CSV_CELLS_PER_CHUNK // max(len(df.columns), 1), 1)
+    for start in range(0, max(len(df), 1), rows):
+        part = _neutralize_csv_formulas(cast(AnyDataFrame, df.iloc[start : start + rows]))
+        part.to_csv(handle, quoting=csv.QUOTE_ALL, header=start == 0, chunksize=rows)
+
+
 def _persist_df(
     df: AnyDataFrame,
     root_path: str,
@@ -300,26 +309,16 @@ def _persist_df(
 
     match filetype:
         case "csv":
-            csv_buffer = io.StringIO()
-            _neutralize_csv_formulas(df).to_csv(csv_buffer, quoting=csv.QUOTE_ALL)
-            return _persist_text(csv_buffer.getvalue(), root_path, target)
+            return _persist_stream(root_path, target, lambda f: _write_csv(df, f), binary=False)
         case "gpkg":
             buffer = io.BytesIO()
             gdf = gpd.GeoDataFrame(df)
             gdf.to_file(buffer, driver="GPKG")
             return _persist_bytes(buffer.getvalue(), root_path, target)
-        case "geoparquet":
-            buffer = io.BytesIO()
-            gdf = gpd.GeoDataFrame(df)
-            gdf.to_parquet(buffer, index=False)
-            return _persist_bytes(buffer.getvalue(), root_path, target)
-        case "parquet":
-            buffer = io.BytesIO()
-            if has_geometry(df):
-                gpd.GeoDataFrame(df).to_parquet(buffer, index=False)
-            else:
-                df.to_parquet(buffer, index=False)
-            return _persist_bytes(buffer.getvalue(), root_path, target)
+        case "geoparquet" | "parquet":
+            # geoparquet without geometry was rejected above, so geometry decides the encoder.
+            frame = gpd.GeoDataFrame(df) if has_geometry(df) else df
+            return _persist_stream(root_path, target, lambda f: frame.to_parquet(f, index=False), binary=True)
         case "geojson":
             gdf = gpd.GeoDataFrame(df)
             return _persist_text(gdf.to_json(), root_path, target)
@@ -427,7 +426,7 @@ def persist_df_wrapper(
         filetypes = ["csv"]
     df_new = _select_columns(df, columns)
     if sanitize:
-        df_new = _sanitize(df_new)
+        df_new = sanitize_keeping_geometry(df_new)
 
     filehash = _hash_df(df_new)
     filename = f"{filename_prefix}_{filehash}" if filename_prefix else filehash

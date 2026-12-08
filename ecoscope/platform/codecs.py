@@ -240,24 +240,37 @@ def _hashed_by_cell(column: Any, missing_kinds: list[str]) -> bool:
     return len(types) > 1 or any(t is not str for t in types) or len(missing_kinds) > 1
 
 
-def _by_cell_hash(column: Any) -> Any:
-    """Per-row hashes of an object column that pandas' own hash would blur (see `_hashed_by_cell`)."""
+# Per-row hashes are row-independent and sha256 is streaming, so hashing in row
+# chunks leaves the digest unchanged, provided each per-column choice (fast path or
+# not, JSON or `_cell_token`) is still made over the whole column.
+_DIGEST_CHUNK_ROWS = 65_536
+
+
+def _row_slices(n: int) -> list[slice]:
+    return [slice(start, start + _DIGEST_CHUNK_ROWS) for start in range(0, n, _DIGEST_CHUNK_ROWS)]
+
+
+def _update_by_cell(digest: Any, column: Any) -> None:
+    """Feed per-row hashes of an object column that pandas' own hash would blur (see `_hashed_by_cell`)."""
     import numpy as np
 
     values = np.asarray(column, dtype=object)
+    slices = _row_slices(len(values))
     try:
         # JSON's C encoder refuses whatever `repr` might render inexactly (sets, arrays, timestamps,
-        # numpy ints, objects), so one call clears the whole column for plain `repr`.
-        json.dumps(values.tolist())
-        return _hash_tokens(list(map(repr, values)))
+        # numpy ints, objects), so passing it clears the whole column for plain `repr`.
+        for part in slices:
+            json.dumps(values[part].tolist())
+        token = repr
     except (TypeError, ValueError):
-        pass
-    try:
-        tokens = [_cell_token(v) for v in values]
-    except Exception as e:
-        label = column.name if isinstance(column, pd.Series) else "<index>"
-        raise TypeError(f"cannot content-hash column {label!r}: values are neither hashable nor reprable") from e
-    return _hash_tokens(tokens)
+        token = _cell_token
+    for part in slices:
+        try:
+            tokens = [token(v) for v in values[part]]
+        except Exception as e:
+            label = column.name if isinstance(column, pd.Series) else "<index>"
+            raise TypeError(f"cannot content-hash column {label!r}: values are neither hashable nor reprable") from e
+        digest.update(np.ascontiguousarray(_hash_tokens(tokens)))
 
 
 def _hash_tokens(tokens: list[str]) -> Any:
@@ -287,18 +300,28 @@ def digest_dataframe(df: pd.DataFrame) -> str:
     try:
         if any(by_cell) or any(levels_by_cell):
             raise TypeError("an object column is hashed cell by cell")
-        digest.update(np.ascontiguousarray(pd.util.hash_pandas_object(df).values))
+        # A failure part-way must not leave partial rows in the digest the fallback continues.
+        trial = digest.copy()
+        for part in _row_slices(len(df)):
+            trial.update(np.ascontiguousarray(pd.util.hash_pandas_object(df.iloc[part]).values))
+        digest = trial
     except (TypeError, ValueError, AttributeError):
         # Only now, and only for the columns that genuinely fail, pay per-column
         # costs. Every row still contributes; hashing a `head(5)` sample here
         # let two frames sharing shape and first rows collide.
         if any(levels_by_cell):
             for level, is_by_cell in zip(levels, levels_by_cell):
-                digest.update(np.ascontiguousarray(_by_cell_hash(level) if is_by_cell else _fallback_hash(level)))
+                if is_by_cell:
+                    _update_by_cell(digest, level)
+                else:
+                    digest.update(np.ascontiguousarray(_fallback_hash(level)))
         else:
             digest.update(np.ascontiguousarray(_fallback_hash(df.index)))
         for column, is_by_cell in zip(columns, by_cell):
-            digest.update(np.ascontiguousarray(_by_cell_hash(column) if is_by_cell else _fallback_hash(column)))
+            if is_by_cell:
+                _update_by_cell(digest, column)
+            else:
+                digest.update(np.ascontiguousarray(_fallback_hash(column)))
     digest.update(json.dumps([[repr(c), _dtype_token(dt)] for c, dt in zip(df.columns, df.dtypes)]).encode())
     metadata = _frame_metadata(df, levels_missing, columns_missing)
     digest.update(json.dumps(metadata, sort_keys=True, default=str).encode())

@@ -1368,3 +1368,72 @@ def test_arrow_roundtrip_of_a_real_geoarrow_extension_type():
     assert out.schema.field("geometry").type == table.schema.field("geometry").type
     assert out.equals(table)
     assert ARROW.digest(out) == ARROW.digest(table)
+
+
+def _digest_corpus() -> dict[str, pd.DataFrame]:
+    n = 10
+    rows = np.arange(n)
+    return {
+        "fast_path": pd.DataFrame(
+            {
+                "i": rows,
+                "f": rows * 1.5,
+                "t": pd.date_range("2024-03-01", periods=n, freq="h", tz="Africa/Nairobi"),
+                "s": pd.array([f"s{r}" for r in rows], dtype="string[pyarrow]"),
+                "c": pd.Categorical(["a", "b"] * 5),
+                "n": pd.array([1, None] * 5, dtype="Int64"),
+            },
+            index=pd.MultiIndex.from_arrays([rows % 3, [f"k{r}" for r in rows]], names=["g", "k"]),
+        ),
+        "geo": gpd.GeoDataFrame({"v": rows}, geometry=[Point(r, -r) for r in rows], crs="EPSG:4326"),
+        "by_cell_json_ok": pd.DataFrame(
+            {
+                "d": [{"k": int(r), "v": [str(r)]} for r in rows],
+                "l": [[int(r)] * 2 for r in rows],
+            }
+        ),
+        "json_fails_late": pd.DataFrame({"l": [[np.float64(1.5), int(r)] for r in rows[:-1]] + [{1, 2}]}),
+        "mixed_missing": pd.DataFrame({"o": [1, "1", None, float("nan"), 2, "b", None, 3, "c", float("nan")]}),
+        "by_cell_index": pd.DataFrame(
+            {"v": rows},
+            index=pd.Index([1, "1", 2, "b", 3, "c", 4, "d", 5, "e"], dtype=object),
+        ),
+        "empty": pd.DataFrame({"a": []}),
+    }
+
+
+DIGEST_CORPUS = _digest_corpus()
+
+# Recorded before hashing was chunked; digests are cache keys and must not move.
+PINNED_DIGESTS = {
+    "fast_path": "3806342b34f089dd7f94f9554b701162ec844e824de8f23a8f5026fc7abf73a8",
+    "geo": "ec94ec4f3bbf1df0bc904f380b622e0ab6bb7cb614967c6219061e672264520c",
+    "by_cell_json_ok": "9b09abd454a0d9500472fa1a5636b17d82c57890ba7a3f8a5926bd1f58d6204b",
+    "json_fails_late": "4c4fbb9e4a4eacb49326a0910a8744c835b422f4794d6d793bbe8102d8b31853",
+    "mixed_missing": "511d80c4015021c63313f465a9996c6991a5a3af59632f3d74c92e453f07e1c7",
+    "by_cell_index": "88a18c773cda23d6a3e8238c7f029cf970cbc299e7a6fc2d271a6c399e04e200",
+    "empty": "a8612b852b5b2d97e346eaa79474048d5bed3a5b7a13309bd29fc42e69da79bd",
+}
+
+
+@pytest.mark.parametrize("chunk", [1, 3, 4, 65_536])
+@pytest.mark.parametrize("name", list(DIGEST_CORPUS))
+def test_digest_is_independent_of_chunk_size(monkeypatch, name, chunk):
+    monkeypatch.setattr(codecs, "_DIGEST_CHUNK_ROWS", chunk, raising=False)
+    assert digest_dataframe(DIGEST_CORPUS[name]) == PINNED_DIGESTS[name]
+
+
+def test_digest_hashes_in_row_chunks(monkeypatch):
+    monkeypatch.setattr(codecs, "_DIGEST_CHUNK_ROWS", 4, raising=False)
+    real = pd.util.hash_pandas_object
+    sizes = []
+
+    def spy(obj, *args, **kwargs):
+        if not isinstance(obj, pd.Index):  # `_fallback_hash` of the index stays whole
+            sizes.append(len(obj))
+        return real(obj, *args, **kwargs)
+
+    monkeypatch.setattr(pd.util, "hash_pandas_object", spy)
+    digest_dataframe(DIGEST_CORPUS["fast_path"])
+    digest_dataframe(DIGEST_CORPUS["by_cell_json_ok"])
+    assert sizes and max(sizes) <= 4

@@ -1,8 +1,11 @@
 import json
+from typing import cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
+
+from ecoscope.platform.annotations import AnyDataFrame
 
 
 def _isnull(v):
@@ -96,8 +99,12 @@ def _has_numbers(s):
 def sanitize_for_arrow(
     df: pd.DataFrame | gpd.GeoDataFrame, force_string_cols: set[str] | None = None
 ) -> pd.DataFrame | gpd.GeoDataFrame:
-    """Return a copy where all columns are Arrow-friendly."""
-    out = df.copy()
+    """Return a copy where all columns are Arrow-friendly.
+
+    Shallow: untouched columns share the input's data. Replacing a column on the
+    copy never writes into the input, with or without copy-on-write.
+    """
+    out = df.copy(deep=False)
     force_string_cols = force_string_cols or set()
 
     for col in out.columns:
@@ -119,6 +126,10 @@ def sanitize_for_arrow(
         if col in force_string_cols:
             s = s.map(_decode_bytes).map(_jsonify)
             out[col] = s.astype("string[pyarrow]")
+            continue
+
+        # `convert_dtypes` below would return these unchanged, at the cost of a copy.
+        if isinstance(s.dtype, pd.StringDtype):
             continue
 
         if pd.api.types.is_object_dtype(s):
@@ -154,3 +165,17 @@ def sanitize_for_arrow(
             out[col] = out[col].astype("string[pyarrow]")
 
     return out
+
+
+def sanitize_keeping_geometry(df: AnyDataFrame) -> AnyDataFrame:
+    """Apply `sanitize_for_arrow` to `df`'s attributes, keeping any geometry column intact."""
+    if not isinstance(df, gpd.GeoDataFrame):
+        return cast(AnyDataFrame, sanitize_for_arrow(df))
+    geom_name = df.geometry.name
+    attrs = df.drop(columns=[geom_name])
+    attrs = cast(gpd.GeoDataFrame, sanitize_for_arrow(attrs))
+    # Reattach geometry positionally rather than via `.join`.
+    # which aligns on the index, and creates duplication in
+    # cases where frames carry non-unique indexes
+    attrs[geom_name] = df[geom_name].to_numpy()
+    return cast(AnyDataFrame, gpd.GeoDataFrame(attrs, geometry=geom_name, crs=df.geometry.crs))

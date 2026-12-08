@@ -63,3 +63,44 @@ def warehouse_observations_table():
         return pa.table(columns, schema=OBSERVATIONS_SCHEMA__ECOSCOPE_SLIM_V1)
 
     return _make
+
+
+@pytest.fixture
+def mixed_df():
+    """One column of each dtype sanitize has to handle, nested and mixed-type objects included."""
+    import numpy as np
+    import pandas as pd
+
+    return pd.DataFrame(
+        {
+            "i": [1, 2, 3, 4],
+            "f": [1.5, 2.5, np.nan, 4.0],
+            "dt": pd.date_range("2024-01-01", periods=4, freq="h"),
+            "b": [True, False, True, False],
+            "cat": pd.Categorical(["a", "b", "a", "c"]),
+            "spa": pd.array(["x", None, "z", "w"], dtype="string[pyarrow]"),
+            "spy": pd.array(["x", "y", None, "w"], dtype="string[python]"),
+            "lists": [[1, 2], [], None, ["a"]],
+            "dicts": [{"k": 1}, None, {"k": [1, 2]}, {}],
+            "sets": [{1, 2}, set(), None, {3}],
+            "bytes": [b"ab", "c", None, b"\xff"],
+            "int_none": [1, None, 3, 4],
+            "float_obj": pd.Series([1.5, 2.0, None, 3.25], dtype=object),
+            "bool_none": [True, None, False, None],
+            "int_str": [1, "two", 3, None],
+            "all_none": [None, None, None, None],
+        }
+    )
+
+
+@pytest.fixture
+def mixed_geo_df(mixed_df):
+    """`mixed_df` with geometry and a repeated index label."""
+    import geopandas as gpd  # type: ignore[import-untyped]
+    from shapely.geometry import Point
+
+    return gpd.GeoDataFrame(
+        mixed_df.set_axis([0, 0, 1, 2]),
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2), Point(3, 3)],
+        crs="EPSG:4326",
+    )

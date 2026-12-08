@@ -1,8 +1,12 @@
 import json
 
+import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
+import pytest
+from shapely.geometry import Point
 
+from ecoscope.platform.codecs import digest_dataframe
 from ecoscope.platform.tasks.transformation._sanitize import (
     _decode_bytes,
     _has_bytes,
@@ -13,6 +17,7 @@ from ecoscope.platform.tasks.transformation._sanitize import (
     _jsonify,
     _looks_numeric_series,
     sanitize_for_arrow,
+    sanitize_keeping_geometry,
 )
 
 
@@ -437,3 +442,95 @@ class TestSanitizeForArrow:
         # Verify the numpy scalar was properly converted
         parsed1 = json.loads(result["dict_col"][1])
         assert parsed1 == {"val": 42}
+
+
+@pytest.mark.parametrize("cow", [False, True])
+@pytest.mark.parametrize("frame", ["mixed_df", "mixed_geo_df"], ids=["plain", "geo"])
+def test_sanitize_leaves_input_unchanged(cow, frame, request):
+    frame = request.getfixturevalue(frame)
+    with pd.option_context("mode.copy_on_write", cow):
+        before = frame.copy(deep=True)
+        sanitize_keeping_geometry(frame)
+        sanitize_for_arrow(frame)
+        pd.testing.assert_frame_equal(frame, before)
+
+
+def test_sanitize_does_not_copy_untouched_columns():
+    with pd.option_context("mode.copy_on_write", False):
+        df = pd.DataFrame({"f": [1.5, 2.5], "o": [["a"], ["b"]]})
+        out = sanitize_for_arrow(df)
+        assert np.shares_memory(out["f"].to_numpy(), df["f"].to_numpy())
+
+
+def test_sanitize_skips_string_columns():
+    df = pd.DataFrame({"s": pd.array(["a", None], dtype="string[pyarrow]")})
+    assert sanitize_for_arrow(df)["s"].array is df["s"].array
+
+
+@pytest.mark.parametrize("frame", ["mixed_df", "mixed_geo_df"], ids=["plain", "geo"])
+def test_sanitize_keeping_geometry_is_idempotent(frame, request):
+    frame = request.getfixturevalue(frame)
+    once = sanitize_keeping_geometry(frame)
+    assert digest_dataframe(sanitize_keeping_geometry(once)) == digest_dataframe(once)
+
+
+def test_sanitize_output_digest_is_pinned(mixed_df, mixed_geo_df):
+    # Recorded before sanitize stopped deep-copying; the output must not move.
+    plain = "96ef3acceeb43efa96cc57a05d78d93cdabab87673ca95da4e5b907796fa9b83"
+    assert digest_dataframe(sanitize_for_arrow(mixed_df)) == plain
+    assert digest_dataframe(sanitize_keeping_geometry(mixed_df)) == plain
+    assert (
+        digest_dataframe(sanitize_keeping_geometry(mixed_geo_df))
+        == "a5da55ce5570ba2c3d4467bef95061cfa31d46664b4d3fea802d35425b630960"
+    )
+
+
+def test_sanitize_keeping_geometry_repeat_index():
+    """Regression: geometry was reattached with `attrs.join(df[[geom_name]])`.
+
+    `.join` aligns on the index, so a frame carrying a non-unique index (as
+    grouped/exploded frames routinely do) got a cartesian expansion -- three
+    rows in, five rows out, with geometry smeared across the wrong attributes.
+    Reattaching positionally keeps the frame the shape it arrived in.
+    """
+    gdf = gpd.GeoDataFrame(
+        {
+            "name": ["A", "B", "C"],
+            "tags": [["x", "y"], ["z"], []],
+            "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)],
+        },
+        index=[0, 0, 1],
+        crs="EPSG:4326",
+    )
+
+    result = sanitize_keeping_geometry(gdf)
+
+    assert isinstance(result, gpd.GeoDataFrame)
+    assert result.crs == gdf.crs
+    assert len(result) == 3
+    assert list(result.index) == [0, 0, 1]
+    assert list(result["name"]) == ["A", "B", "C"]
+    # Each row keeps the geometry it came in with
+    assert [g.equals(e) for g, e in zip(result["geometry"], gdf["geometry"])] == [True] * 3
+    assert result["tags"].iloc[0] == '["x", "y"]'
+
+
+def test_sanitize_keeping_geometry_non_default_geometry_name():
+    """The reattach must use the frame's own geometry column name, not `geometry`."""
+    gdf = gpd.GeoDataFrame(
+        {
+            "tags": [["x"], ["y"]],
+            "geom": [Point(0, 0), Point(1, 1)],
+        },
+        geometry="geom",
+        index=[7, 7],
+        crs="EPSG:4326",
+    )
+
+    result = sanitize_keeping_geometry(gdf)
+
+    assert isinstance(result, gpd.GeoDataFrame)
+    assert result.geometry.name == "geom"
+    assert result.crs == gdf.crs
+    assert len(result) == 2
+    assert result["geom"].iloc[1].equals(Point(1, 1))
