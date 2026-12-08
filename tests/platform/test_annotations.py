@@ -252,7 +252,8 @@ def test_geodataframe_keeps_type_crs_and_attrs():
     out.set_crs(3857, allow_override=True, inplace=True)
     assert df.crs == "EPSG:4326"
     out = TypeAdapter(AnyGeoDataFrame).validate_python(df)
-    with pytest.warns(FutureWarning):
+    # The warning class differs between geopandas versions.
+    with pytest.warns((FutureWarning, DeprecationWarning), match="Overriding the CRS"):
         out.crs = "EPSG:3857"
     assert df.crs == "EPSG:4326"
 
