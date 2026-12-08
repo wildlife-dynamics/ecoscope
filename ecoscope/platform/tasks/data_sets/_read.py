@@ -1,5 +1,5 @@
 import json
-from typing import Annotated
+from typing import Annotated, cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
@@ -87,7 +87,7 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
     return df
 
 
-def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.DataFrame:
+def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
     try:
         roots = json.loads(data_set_roots)
     except json.JSONDecodeError:
@@ -119,7 +119,7 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
 
     column_slots = slots_of(type(source))
     if not column_slots:
-        return frame
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, frame)
     chosen = {slot: column for slot, column in source.model_dump()["columns"].items() if column}
     declared = entry.columns or describe_frame(frame, BUILTIN_COLUMNS.get(entry.table_type, []))
     resolved, problems = resolve_slots(column_slots, declared, chosen)
@@ -137,7 +137,7 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> pd.Data
         raise DataSetSchemaError(
             f"{name}: table {table_id} of {manifest.data_set} lacks {', '.join(absent)}, which its manifest lists"
         )
-    return _rename_to_slots(frame, resolved)
+    return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _rename_to_slots(frame, resolved))
 
 
 DataSetRoots = Annotated[str, Field(description="JSON map of data set id to its results root", exclude=True)]
@@ -168,7 +168,7 @@ def read_data_set_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "table")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "table")
 
 
 @register()
@@ -188,7 +188,7 @@ def read_category_value_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "table")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "table")
 
 
 @register()
@@ -208,7 +208,7 @@ def read_patrol_tracks_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "patrol_tracks")
 
 
 @register()
@@ -230,7 +230,7 @@ def read_patrol_trajectories_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "patrol_tracks")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "patrol_tracks")
 
 
 @register()
@@ -250,7 +250,7 @@ def read_subject_relocations_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "subject_relocations")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "subject_relocations")
 
 
 @register()
@@ -270,7 +270,7 @@ def read_subject_trajectories_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "subject_trajectories")
 
 
 @register()
@@ -290,7 +290,7 @@ def read_subject_day_night_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "subject_trajectories")
 
 
 @register()
@@ -310,7 +310,7 @@ def read_subject_nsd_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "subject_trajectories")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "subject_trajectories")
 
 
 @register()
@@ -330,7 +330,7 @@ def read_patrol_events_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "patrol_events")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "patrol_events")
 
 
 @register()
@@ -350,7 +350,7 @@ def read_patrol_legs_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "patrol_legs")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "patrol_legs")
 
 
 @register()
@@ -370,4 +370,4 @@ def read_spatial_feature_groups_table(
     Returns:
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
-    return _read_table(data_set_roots, source, "spatial_feature_groups")  # type: ignore[return-value]
+    return _read_table(data_set_roots, source, "spatial_feature_groups")
