@@ -105,6 +105,64 @@ class PatrolTrajectoriesTable(DataSetTable):
     columns: PatrolTrajectoriesColumns = Field(default_factory=PatrolTrajectoriesColumns, title="Columns")
 
 
+class SubjectRelocationsColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot(
+        "geometry", "geometry", geometry_type="point", default="geometry"
+    )
+    subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
+    subject_subtype: str | SkipJsonSchema[None] = column_slot(
+        "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
+    )
+    fixtime: str | SkipJsonSchema[None] = column_slot("fixtime", "time", default="fixtime")
+    subject_name: str | SkipJsonSchema[None] = column_slot(
+        "subject_name", "category", role="subject_name", default="subject_name", optional=True
+    )
+
+
+class SubjectRelocationsTable(DataSetTable):
+    columns: SubjectRelocationsColumns = Field(default_factory=SubjectRelocationsColumns, title="Columns")
+
+
+class SubjectTrajectoriesColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
+    subject_subtype: str | SkipJsonSchema[None] = column_slot(
+        "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
+    )
+    segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
+    segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
+    dist_meters: str | SkipJsonSchema[None] = column_slot(
+        "dist_meters", "number", role="distance", default="dist_meters"
+    )
+    timespan_seconds: str | SkipJsonSchema[None] = column_slot(
+        "timespan_seconds", "number", role="duration", default="timespan_seconds"
+    )
+    speed_kmhr: str | SkipJsonSchema[None] = column_slot("speed_kmhr", "number", default="speed_kmhr")
+    subject_name: str | SkipJsonSchema[None] = column_slot(
+        "subject_name", "category", role="subject_name", default="subject_name", optional=True
+    )
+
+
+class SubjectTrajectoriesTable(DataSetTable):
+    columns: SubjectTrajectoriesColumns = Field(default_factory=SubjectTrajectoriesColumns, title="Columns")
+
+
+class SubjectDayNightColumns(SubjectTrajectoriesColumns):
+    is_night: str | SkipJsonSchema[None] = column_slot("is_night", "category", role="is_night", default="is_night")
+
+
+class SubjectDayNightTable(DataSetTable):
+    columns: SubjectDayNightColumns = Field(default_factory=SubjectDayNightColumns, title="Columns")
+
+
+class SubjectNsdColumns(SubjectTrajectoriesColumns):
+    nsd: str | SkipJsonSchema[None] = column_slot("nsd", "number", role="nsd", default="nsd")
+
+
+class SubjectNsdTable(DataSetTable):
+    columns: SubjectNsdColumns = Field(default_factory=SubjectNsdColumns, title="Columns")
+
+
 class PatrolEventsColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot(
         "geometry", "geometry", geometry_type="point", default="geometry"
