@@ -224,3 +224,93 @@ def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
         out = ds.read(1)
         assert np.isnan(out[0]).all() and out[1].tolist() == [-1, 2.5]
         assert np.isnan(ds.nodata) and ds.descriptions[0].startswith("Years since fire (-1 = no fire")
+
+
+# Live Earth Engine: Mara / Serengeti burns most years, so 2015–2020 has burned and unburned pixels.
+
+
+@pytest.fixture
+def client():
+    import os
+
+    from ecoscope.platform.connections import EarthEngineConnection
+
+    return EarthEngineConnection(
+        service_account=os.environ["EE_SERVICE_ACCOUNT"],
+        private_key_file=os.environ["EE_PRIVATE_KEY_FILE"],
+    ).get_client()
+
+
+@pytest.fixture
+def mara():
+    from importlib.resources import files
+
+    import geopandas as gpd
+
+    path = files("ecoscope.platform.tasks.io") / "download-roi.example-return.parquet"
+    return gpd.read_parquet(path).loc[["Mara / Serengeti"]].reset_index(drop=True)
+
+
+_MODIS = "MODIS/061/MCD64A1"
+
+
+@pytest.mark.io
+def test_data_period_clamps_to_the_modis_record(client):
+    from ecoscope.platform.tasks.analysis._burned_area import data_period
+
+    tr = data_period(_MODIS, _period((1990, 1, 1), (2100, 1, 1)))
+    assert f"{tr.since:%b %Y}" == "Nov 2000"
+    assert tr.until.year < 2100 and tr.until.day >= 28  # end of the newest MODIS month
+
+
+@pytest.mark.io
+@pytest.mark.parametrize(
+    "task, title, kwargs",
+    [
+        ("create_fire_frequency_layer", "Years burned, Jan 2015 – Dec 2020", {}),
+        ("create_time_since_fire_layer", "Years since fire, to Dec 2020", {"unburned_color": "#D9D9D966"}),
+    ],
+)
+def test_fire_layers_render(client, mara, task, title, kwargs):
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+    from ecoscope.platform.tasks.results._pydeck import BitmapLayerDefinition
+
+    layer = getattr(ba, task)(
+        client=client,
+        aoi=mara,
+        image=_MODIS,
+        time_range=_period((2015, 1, 1), (2020, 12, 31, 23, 59, 59)),
+        palette=ba.FirePalette(preset="custom", colors=["#1026F7", "#27F611", "#F6CB0E", "#F21E08"]),
+        opacity=0.8,
+        **kwargs,
+    )
+    assert isinstance(layer, BitmapLayerDefinition) and layer.image.startswith("data:image/png;base64,")
+    assert layer.opacity == 0.8 and layer.legend.title == title
+
+
+@pytest.mark.io
+@pytest.mark.parametrize("metric", ["years_burned", "years_since_fire"])
+def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
+    import numpy as np
+    import rasterio
+
+    from ecoscope.platform.tasks.analysis._burned_area import export_fire_geotiff
+
+    path = export_fire_geotiff(
+        client=client,
+        aoi=mara,
+        image=_MODIS,
+        time_range=_period((2015, 1, 1), (2020, 12, 31, 23, 59, 59)),
+        metric=metric,
+        root_path=str(tmp_path),
+        scale=5000,  # coarse, to keep the download small
+    )
+    with rasterio.open(path) as ds:
+        inside = ds.read(1)
+    inside = inside[~np.isnan(inside)]
+    burned = inside[inside > 0]
+    assert burned.size and inside.size > burned.size  # some pixels burned, some didn't
+    if metric == "years_burned":
+        assert set(np.unique(inside)) <= set(range(7))  # whole years, at most the 6 the period touches
+    else:
+        assert inside.min() >= -1 and burned.max() <= 6  # -1 = no fire; never more than the period's length
