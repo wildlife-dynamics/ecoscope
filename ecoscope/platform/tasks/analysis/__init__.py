@@ -12,6 +12,12 @@ from ._aggregation import (
     get_night_day_ratio,
 )
 from ._bbmm import calculate_brownian_bridge_range
+from ._burned_area import (
+    FirePalette,
+    create_fire_frequency_layer,
+    create_time_since_fire_layer,
+    export_fire_geotiff,
+)
 from ._calculate_feature_density import calculate_feature_density
 from ._create_meshgrid import create_meshgrid
 from ._density_weighting import (
@@ -60,6 +66,7 @@ from ._trend_analysis import (
 
 __all__ = [
     "BbmmRasterArgs",
+    "FirePalette",
     "GamTrendModel",
     "GammTrendModel",
     "LinearTrendModel",
@@ -77,9 +84,11 @@ __all__ = [
     "calculate_linear_time_density",
     "calculate_minimum_convex_polygon",
     "calculate_patrol_coverage",
+    "create_fire_frequency_layer",
     "create_forest_layers",
     "create_meshgrid",
     "create_ndvi_tile",
+    "create_time_since_fire_layer",
     "dataframe_column_first_unique",
     "dataframe_column_max",
     "dataframe_column_mean",
@@ -89,6 +98,7 @@ __all__ = [
     "dataframe_column_sum",
     "dataframe_count",
     "drop_inactive_grid_cells",
+    "export_fire_geotiff",
     "extract_forest_cover_trends",
     "fit_trend_model",
     "generate_bbmm_raster",

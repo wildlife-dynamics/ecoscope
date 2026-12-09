@@ -1,0 +1,176 @@
+import pytest
+from pydantic import ValidationError
+
+from ecoscope.platform.tasks.analysis._burned_area import (
+    YEARS_BURNED_CLASSES,
+    YEARS_SINCE_CLASSES,
+    FirePalette,
+    _rgba,
+    palette_colors,
+)
+
+
+@pytest.mark.parametrize("preset", ["YlOrRd", "OrRd", "Reds", "inferno", "Spectral", "RdYlBu", "YlOrBr_r", "inferno_r"])
+def test_presets_give_seven_distinct_colours(preset):
+    colors = palette_colors(FirePalette(preset=preset), 7)
+    assert len(colors) == 7 and len(set(colors)) == 7
+    assert all(c.startswith("#") and len(c) == 7 for c in colors)
+
+
+def test_reversed_preset_walks_the_same_slice_backwards():
+    assert palette_colors(FirePalette(preset="inferno_r"), 7) == palette_colors(FirePalette(preset="inferno"), 7)[::-1]
+
+
+def test_custom_colours_are_blended_to_fill_the_classes():
+    colors = palette_colors(FirePalette(preset="custom", colors=["#0000ff", "#ff0000"]), 7)
+    assert colors[0] == "#0000ff" and colors[-1] == "#ff0000" and len(set(colors)) == 7
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"preset": "custom"},  # custom needs colours
+        {"preset": "custom", "colors": ["#ff0000"]},  # at least 2
+        {"preset": "custom", "colors": ["red", "#ff0000"]},  # hex only
+        {"preset": "custom", "colors": ["#ff0000"] * 8},  # at most 7
+        {"preset": "notebook"},  # not a preset
+    ],
+)
+def test_invalid_palettes_are_rejected(kwargs):
+    with pytest.raises(ValidationError):
+        FirePalette(**kwargs)
+
+
+def test_classes_have_a_label_per_edge():
+    for edges, labels in (YEARS_BURNED_CLASSES, YEARS_SINCE_CLASSES):
+        assert len(edges) == len(labels) == 7
+        assert edges == sorted(edges)
+
+
+def test_rgba():
+    assert _rgba("#ff8000") == "rgba(255, 128, 0, 1)"
+
+
+def _period(since, until):
+    from datetime import datetime, timezone
+
+    from ecoscope.platform.tasks.filter._filter import UTC_TIMEZONEINFO, TimeRange
+
+    utc = timezone.utc
+    return TimeRange(since=datetime(*since, tzinfo=utc), until=datetime(*until, tzinfo=utc), timezone=UTC_TIMEZONEINFO)
+
+
+def _clamped(time_range, first_ms, end_ms):
+    from unittest.mock import MagicMock, patch
+
+    from ecoscope.platform.tasks.analysis._burned_area import data_period
+
+    with patch("ee.ImageCollection"), patch("ee.List") as ee_list:
+        ee_list.return_value = MagicMock(getInfo=MagicMock(return_value=[first_ms, end_ms]))
+        return data_period("MODIS/061/MCD64A1", time_range)
+
+
+def _ms(*ymd):
+    from datetime import datetime, timezone
+
+    return int(datetime(*ymd, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_end_past_the_newest_image_is_clamped_to_that_month():
+    # newest image starts 1 Oct 2026; the user asked for the end of Dec 2026
+    tr = _clamped(_period((2000, 1, 1), (2026, 12, 31)), _ms(2000, 11, 1), _ms(2026, 10, 1))
+    assert (tr.since.year, tr.since.month) == (2000, 11)  # record starts Nov 2000, not Jan
+    assert f"{tr.until:%b %Y}" == "Oct 2026"
+
+
+def test_period_inside_the_record_is_unchanged():
+    asked = _period((2010, 1, 1), (2020, 12, 31, 23, 59, 59))
+    tr = _clamped(asked, _ms(2010, 1, 1), _ms(2020, 12, 1))
+    assert tr.since == asked.since and tr.until == asked.until
+
+
+def test_no_images_leaves_the_period_alone():
+    asked = _period((2030, 1, 1), (2030, 6, 1))
+    assert _clamped(asked, None, None) == asked
+
+
+@pytest.fixture
+def legend_of(monkeypatch):
+    """Run a layer task with Earth Engine mocked, the period clamped to Nov 2000 – Sep 2026,
+    and return the legend it builds."""
+    from unittest.mock import MagicMock
+
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    clamped = _period((2000, 11, 1), (2026, 9, 30, 23, 59, 59))
+    monkeypatch.setattr(
+        ba,
+        "data_period",
+        lambda image, tr: tr.model_copy(
+            update={"since": max(tr.since, clamped.since), "until": min(tr.until, clamped.until)}
+        ),
+    )
+    monkeypatch.setattr(ba, "years_burned_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "_class_index", lambda img, edges: MagicMock())
+    monkeypatch.setattr("ee.Image", MagicMock())
+    monkeypatch.setattr("ee.ImageCollection", MagicMock())
+    monkeypatch.setattr(ba, "_thumbnail_layer", lambda vis, aoi, opacity, legend: legend)
+    aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+    asked = _period((2000, 1, 1), (2026, 12, 31))
+
+    def run(task, time_range=asked, **kwargs):
+        return getattr(ba, task)(client=None, aoi=aoi, image="X", time_range=time_range, **kwargs)
+
+    return run
+
+
+def test_time_since_legend_names_the_clamped_end(legend_of):
+    legend = legend_of("create_time_since_fire_layer", palette=FirePalette(preset="Spectral"))
+    assert legend.title == "Years since fire, to Sep 2026"
+
+
+def test_transparent_unburned_has_no_legend_entry(legend_of):
+    legend = legend_of("create_time_since_fire_layer", palette=FirePalette(preset="Spectral"), unburned_color="none")
+    assert [v.label for v in legend.values] == YEARS_SINCE_CLASSES[1]
+
+
+def test_grey_unburned_is_the_last_legend_entry(legend_of):
+    legend = legend_of("create_time_since_fire_layer", palette=FirePalette(preset="Spectral"), unburned_color="#9E9E9E")
+    assert legend.values[-1].label == "No fire since Nov 2000"
+    assert legend.values[-1].color == "rgba(158, 158, 158, 1)"
+
+
+def test_frequency_legend_names_the_clamped_period(legend_of):
+    legend = legend_of("create_fire_frequency_layer", palette=FirePalette(preset="YlOrRd"))
+    assert legend.title == "Years burned, Nov 2000 – Sep 2026"
+
+
+def test_rgba_reads_an_alpha_byte():
+    assert _rgba("#D9D9D966") == "rgba(217, 217, 217, 0.4)"
+
+
+def test_short_period_drops_classes_it_cannot_reach(legend_of):
+    six_years = _period((2010, 1, 1), (2015, 12, 31, 23, 59, 59))
+    since = legend_of(
+        "create_time_since_fire_layer",
+        time_range=six_years,
+        palette=FirePalette(preset="Spectral"),
+        unburned_color="#9E9E9E",
+    )
+    assert [v.label for v in since.values] == ["< 1", "1–2", "2–5", "5–10", "No fire since Jan 2010"]
+    burned = legend_of("create_fire_frequency_layer", time_range=six_years, palette=FirePalette(preset="YlOrRd"))
+    assert [v.label for v in burned.values] == ["1", "2–3", "4–6"]
+
+
+def test_dropped_classes_keep_their_colours(legend_of):
+    full = legend_of("create_time_since_fire_layer", palette=FirePalette(preset="Spectral"))
+    short = legend_of(
+        "create_time_since_fire_layer",
+        time_range=_period((2010, 1, 1), (2015, 12, 31)),
+        palette=FirePalette(preset="Spectral"),
+    )
+    assert short.values == full.values[: len(short.values)]
