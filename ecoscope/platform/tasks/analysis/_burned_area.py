@@ -38,16 +38,16 @@ _BURNED_EDGES, _SINCE_EDGES = [1, 2, 4, 7, 11, 16, 21], [0, 1, 2, 5, 10, 15, 20]
 YEARS_BURNED_CLASSES = (_BURNED_EDGES, _labels(_BURNED_EDGES, step=1))
 YEARS_SINCE_CLASSES = (_SINCE_EDGES, _labels(_SINCE_EDGES, step=0))
 
-# matplotlib colormap name and the slice of it to use; "_r" walks the slice backwards.
-_PRESETS: dict[str, tuple[str, tuple[float, float]]] = {
-    "YlOrRd": ("YlOrRd", (0.08, 0.95)),
-    "OrRd": ("OrRd", (0.15, 1.0)),
-    "Reds": ("Reds", (0.15, 1.0)),
-    "inferno": ("inferno", (0.3, 1.0)),
-    "inferno_r": ("inferno_r", (0.3, 1.0)),
-    "Spectral": ("Spectral", (0.05, 0.95)),
-    "RdYlBu": ("RdYlBu", (0.05, 0.95)),
-    "YlOrBr_r": ("YlOrBr_r", (0.15, 1.0)),
+# matplotlib colormap name -> the slice of it to use; "_r" walks the slice backwards.
+_PRESETS: dict[str, tuple[float, float]] = {
+    "YlOrRd": (0.08, 0.95),
+    "OrRd": (0.15, 1.0),
+    "Reds": (0.15, 1.0),
+    "inferno": (0.3, 1.0),
+    "inferno_r": (0.3, 1.0),
+    "Spectral": (0.05, 0.95),
+    "RdYlBu": (0.05, 0.95),
+    "YlOrBr_r": (0.15, 1.0),
 }
 
 
@@ -84,9 +84,9 @@ def palette_colors(palette: FirePalette, n: int) -> list[str]:
         cmap: mpl.colors.Colormap = mpl.colors.LinearSegmentedColormap.from_list("custom", palette.colors or [])
         xs = np.linspace(0.0, 1.0, n)
     else:
-        name, span = _PRESETS[palette.preset]
+        name = palette.preset
         cmap = mpl.colormaps[name.removesuffix("_r")]
-        xs = np.linspace(*span, n)
+        xs = np.linspace(*_PRESETS[name], n)
         xs = xs[::-1] if name.endswith("_r") else xs
     return [mpl.colors.to_hex(c) for c in cmap(xs)]
 
@@ -162,11 +162,11 @@ def years_since_fire_image(image: str, time_range: TimeRange):
     return ee.Image.constant(_ms(time_range.until)).subtract(last_burn).divide(365.25 * _DAY_MS)
 
 
-def _reachable(values: list, edges: Sequence[float], longest: float) -> list:
+def _legend_values(labels: list[str], colors: list[str], edges: Sequence[float], longest: float) -> list[LegendValue]:
     """Legend entries for the classes a period can reach: a class whose lower edge is past `longest`
     (the most years the period allows) can't occur, so a short period doesn't list empty classes.
     Colours stay with their class, so maps of different periods still compare."""
-    return [v for v, e in zip(values, edges) if e <= longest]
+    return [LegendValue(label=lb, color=_rgba(c)) for lb, c, e in zip(labels, colors, edges) if e <= longest]
 
 
 def _class_index(img, edges: Sequence[float]):
@@ -176,13 +176,20 @@ def _class_index(img, edges: Sequence[float]):
     return reduce(lambda acc, e: acc.add(img.gte(e)), edges[1:], ee.Image(0))
 
 
+def _ee_geometry(aoi: AnyGeoDataFrame):
+    """The AOI's shapes merged into one Earth Engine geometry."""
+    import ee
+
+    return ee.Geometry(aoi.union_all().__geo_interface__)  # type: ignore[operator]  # typed as a DataFrame
+
+
 def _thumbnail_layer(vis, aoi: AnyGeoDataFrame, opacity: float, legend: LegendSegment) -> BitmapLayerDefinition:
     import base64
 
     import ee
     import requests
 
-    geom = ee.Geometry(aoi.dissolve().geometry.iloc[0].__geo_interface__)  # type: ignore[operator]
+    geom = _ee_geometry(aoi)
     # EPSG:3857 so the image lines up with deck.gl's web-mercator BitmapLayer
     url = vis.clip(geom).getThumbURL({"region": geom, "dimensions": 1024, "format": "png", "crs": "EPSG:3857"})
     response = requests.get(url, timeout=300)
@@ -218,11 +225,8 @@ def create_fire_frequency_layer(
     )
     legend = LegendSegment(
         title=f"Years burned, {time_range.since:%b %Y} – {time_range.until:%b %Y}",
-        values=_reachable(
-            [LegendValue(label=lb, color=_rgba(c)) for lb, c in zip(labels, colors)],
-            edges,
-            time_range.until.year - time_range.since.year + 1,  # calendar years the period touches
-        ),
+        # longest: calendar years the period touches
+        values=_legend_values(labels, colors, edges, time_range.until.year - time_range.since.year + 1),
     )
     return _thumbnail_layer(vis, aoi, opacity, legend)
 
@@ -261,15 +265,11 @@ def create_time_since_fire_layer(
     colors = palette_colors(palette, len(labels))
     years = years_since_fire_image(image, time_range)
     idx = _class_index(years, edges)
-    values = _reachable(
-        [LegendValue(label=lb, color=_rgba(c)) for lb, c in zip(labels, colors)],
-        edges,
-        (time_range.until - time_range.since).days / 365.25,
-    )
-    vis = ee.Image(idx).visualize(min=0, max=len(labels) - 1, palette=colors)
+    values = _legend_values(labels, colors, edges, (time_range.until - time_range.since).days / 365.25)
+    vis = idx.visualize(min=0, max=len(labels) - 1, palette=colors)
     if unburned_color != "none":
         # never burned in the record: its own layer under the fire classes, with its own opacity
-        never = ee.Image(idx).unmask(-1).eq(-1).selfMask()
+        never = idx.unmask(-1).eq(-1).selfMask()
         under = never.visualize(palette=[unburned_color[:7]], opacity=_alpha(unburned_color))
         vis = ee.ImageCollection([under, vis]).mosaic()
         values.append(LegendValue(label=f"No fire since {time_range.since:%b %Y}", color=_rgba(unburned_color)))
@@ -308,7 +308,7 @@ def export_fire_geotiff(
 
     aoi = ensure_wgs84(aoi)
     time_range = data_period(image, time_range)
-    geom = ee.Geometry(aoi.dissolve().geometry.iloc[0].__geo_interface__)  # type: ignore[operator]
+    geom = _ee_geometry(aoi)
     img = (
         years_burned_image(image, time_range)
         if metric == "years_burned"

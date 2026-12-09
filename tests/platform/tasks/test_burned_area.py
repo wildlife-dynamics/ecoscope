@@ -176,3 +176,51 @@ def test_dropped_classes_keep_their_colours(legend_of):
         palette=FirePalette(preset="Spectral"),
     )
     assert short.values == full.values[: len(short.values)]
+
+
+def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
+    """Earth Engine writes outside the area as -9999 or -inf; the file must hold NaN there, keep -1 (no fire),
+    and describe the values in the band description."""
+    from unittest.mock import MagicMock
+
+    import geopandas as gpd
+    import numpy as np
+    import rasterio
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    raw = np.array([[-9999, -np.inf], [-1, 2.5]], dtype="float32")
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            width=2,
+            height=2,
+            count=1,
+            dtype="float32",
+            crs="EPSG:4326",
+            transform=from_origin(35, -1.9, 0.05, 0.05),
+        ) as ds:
+            ds.write(raw, 1)
+        tif = mem.read()
+    monkeypatch.setattr(ba, "data_period", lambda image, tr: tr)
+    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr("ee.Geometry", MagicMock())
+    monkeypatch.setattr("requests.get", lambda url, timeout: MagicMock(content=tif))
+    aoi = gpd.GeoDataFrame({"name": ["Mara / Serengeti"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+
+    ba.export_fire_geotiff(
+        client=None,
+        aoi=aoi,
+        image="X",
+        time_range=_period((2010, 1, 1), (2015, 12, 31)),
+        metric="years_since_fire",
+        root_path=str(tmp_path),
+    )
+
+    with rasterio.open(tmp_path / "years_since_fire_Mara_Serengeti.tif") as ds:
+        out = ds.read(1)
+        assert np.isnan(out[0]).all() and out[1].tolist() == [-1, 2.5]
+        assert np.isnan(ds.nodata) and ds.descriptions[0].startswith("Years since fire (-1 = no fire")
