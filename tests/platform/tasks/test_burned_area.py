@@ -45,6 +45,8 @@ def test_classes_have_a_label_per_edge():
     for edges, labels in (YEARS_BURNED_CLASSES, YEARS_SINCE_CLASSES):
         assert len(edges) == len(labels) == 7
         assert edges == sorted(edges)
+    assert YEARS_BURNED_CLASSES[1] == ["1", "2–3", "4–6", "7–10", "11–15", "16–20", "21+"]
+    assert YEARS_SINCE_CLASSES[1] == ["< 1", "1–2", "2–5", "5–10", "10–15", "15–20", "20+"]
 
 
 def test_rgba():

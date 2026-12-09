@@ -22,9 +22,21 @@ logger = logging.getLogger(__name__)
 _DAY_MS = 86_400_000
 _HEX = r"^#[0-9a-fA-F]{6}$"
 
-# Lower class edges (the first is the minimum shown) and their legend labels.
-YEARS_BURNED_CLASSES = ([1, 2, 4, 7, 11, 16, 21], ["1", "2–3", "4–6", "7–10", "11–15", "16–20", "21+"])
-YEARS_SINCE_CLASSES = ([0, 1, 2, 5, 10, 15, 20], ["< 1", "1–2", "2–5", "5–10", "10–15", "15–20", "20+"])
+
+def _labels(edges: Sequence[int], step: int) -> list[str]:
+    """Legend labels for lower class edges. step=1 for whole-year counts (a class ends one below the next edge),
+    step=0 for continuous years (it ends at the next edge)."""
+    labels = []
+    for lo, nxt in zip(edges, edges[1:]):
+        hi = nxt - step
+        labels.append(str(lo) if lo == hi else f"< {nxt}" if lo == 0 else f"{lo}–{hi}")
+    return labels + [f"{edges[-1]}+"]
+
+
+# Fixed lower class edges (the first is the minimum shown), so a colour means the same on every map, and their labels.
+_BURNED_EDGES, _SINCE_EDGES = [1, 2, 4, 7, 11, 16, 21], [0, 1, 2, 5, 10, 15, 20]
+YEARS_BURNED_CLASSES = (_BURNED_EDGES, _labels(_BURNED_EDGES, step=1))
+YEARS_SINCE_CLASSES = (_SINCE_EDGES, _labels(_SINCE_EDGES, step=0))
 
 # matplotlib colormap name and the slice of it to use; "_r" walks the slice backwards.
 _PRESETS: dict[str, tuple[str, tuple[float, float]]] = {
