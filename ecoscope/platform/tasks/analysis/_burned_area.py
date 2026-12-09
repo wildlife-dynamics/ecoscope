@@ -8,7 +8,7 @@ from datetime import datetime
 from functools import reduce
 from typing import Annotated, Literal, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from wt_registry import register
 
 from ecoscope.platform.annotations import AdvancedField, AnyGeoDataFrame
@@ -58,7 +58,8 @@ class FirePalette(BaseModel):
     from filling in, so workflows set the preset default on `preset` instead.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # No extra="forbid": it makes the form schema say additionalProperties: false, and then rjsf
+    # rejects or strips the custom colours, which only appear in the form when Custom is picked.
 
     preset: Annotated[str, Field(title="Palette")]
     colors: Annotated[
