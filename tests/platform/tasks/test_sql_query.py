@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pytest
@@ -5,6 +7,9 @@ from pandasql.sqldf import PandaSQLException  # type: ignore[import-untyped]
 from shapely.geometry import Point
 from sqlalchemy.exc import ProgrammingError
 
+from ecoscope.platform.tasks.io import persist_df_wrapper
+from ecoscope.platform.tasks.transformation import _sanitize
+from ecoscope.platform.tasks.transformation._sanitize import sanitize_keeping_geometry
 from ecoscope.platform.tasks.transformation._sql_query import (
     apply_sql_query,
     validate_sql_query,
@@ -547,19 +552,27 @@ def test_sanitize_false_with_columns_whitelist_still_works():
     assert list(result.columns) == ["name", "value"]
 
 
-def test_sanitize_empty_query_returns_sanitized_df():
-    """sanitize runs before the empty-query early-return, so complex cols are stringified."""
-    df = pd.DataFrame(
-        {
-            "name": ["A", "B"],
-            "tags": [["x", "y"], ["z"]],
-        }
+@pytest.mark.parametrize("sanitize", [True, False])
+@pytest.mark.parametrize("geo", [False, True])
+def test_empty_query_returns_input_untouched(sanitize, geo):
+    df = pd.DataFrame({"name": ["A", "B"], "tags": [["x", "y"], ["z"]]})
+    if geo:
+        df = gpd.GeoDataFrame(df, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
+    assert apply_sql_query(df, "  ", sanitize=sanitize) is df
+
+
+def test_empty_query_then_persist_writes_same_files(tmp_path, mixed_geo_df):
+    """Skipping sanitize on an empty query is safe because persisting re-sanitizes."""
+    df = mixed_geo_df
+    via_query = persist_df_wrapper(
+        df=apply_sql_query(df, ""), root_path=str(tmp_path / "a"), filetypes=["csv", "parquet"], sanitize=True
     )
-
-    result = apply_sql_query(df, "")
-
-    assert result["tags"].iloc[0] == '["x", "y"]'
-    assert result["tags"].iloc[1] == '["z"]'
+    direct = persist_df_wrapper(
+        df=sanitize_keeping_geometry(df), root_path=str(tmp_path / "b"), filetypes=["csv", "parquet"], sanitize=True
+    )
+    assert [Path(p).name for p in via_query] == [Path(p).name for p in direct]
+    for a, b in zip(via_query, direct):
+        assert Path(a).read_bytes() == Path(b).read_bytes()
 
 
 def test_sanitize_empty_query_preserves_simple_df():
@@ -591,36 +604,6 @@ def test_sanitize_geodataframe_preserves_geometry_with_complex_columns():
     assert result["tags"].iloc[0] == '["z"]'
 
 
-def test_sanitize_geodataframe_with_repeat_index_does_not_duplicate_rows():
-    """Regression: geometry was reattached with `attrs.join(df[[geom_name]])`.
-
-    `.join` aligns on the index, so a frame carrying a non-unique index (as
-    grouped/exploded frames routinely do) got a cartesian expansion -- three
-    rows in, five rows out, with geometry smeared across the wrong attributes.
-    Reattaching positionally keeps the frame the shape it arrived in.
-    """
-    gdf = gpd.GeoDataFrame(
-        {
-            "name": ["A", "B", "C"],
-            "tags": [["x", "y"], ["z"], []],
-            "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)],
-        },
-        index=[0, 0, 1],
-        crs="EPSG:4326",
-    )
-
-    result = apply_sql_query(gdf, "")
-
-    assert isinstance(result, gpd.GeoDataFrame)
-    assert result.crs == gdf.crs
-    assert len(result) == 3
-    assert list(result.index) == [0, 0, 1]
-    assert list(result["name"]) == ["A", "B", "C"]
-    # Each row keeps the geometry it came in with
-    assert [g.equals(e) for g, e in zip(result["geometry"], gdf["geometry"])] == [True] * 3
-    assert result["tags"].iloc[0] == '["x", "y"]'
-
-
 def test_sanitize_geodataframe_with_repeat_index_queries_the_original_rows():
     """The row explosion happened before the query ran, so a filtering query on a
     repeat-index frame matched rows that never existed in the input."""
@@ -642,27 +625,6 @@ def test_sanitize_geodataframe_with_repeat_index_queries_the_original_rows():
     assert list(result["name"]) == ["B", "C"]
     assert result["geometry"].iloc[0].equals(Point(1, 1))
     assert result["geometry"].iloc[1].equals(Point(2, 2))
-
-
-def test_sanitize_geodataframe_with_non_default_geometry_name():
-    """The reattach must use the frame's own geometry column name, not `geometry`."""
-    gdf = gpd.GeoDataFrame(
-        {
-            "tags": [["x"], ["y"]],
-            "geom": [Point(0, 0), Point(1, 1)],
-        },
-        geometry="geom",
-        index=[7, 7],
-        crs="EPSG:4326",
-    )
-
-    result = apply_sql_query(gdf, "")
-
-    assert isinstance(result, gpd.GeoDataFrame)
-    assert result.geometry.name == "geom"
-    assert result.crs == gdf.crs
-    assert len(result) == 2
-    assert result["geom"].iloc[1].equals(Point(1, 1))
 
 
 class TestSQLQuerySandbox:
@@ -744,3 +706,86 @@ def test_iif_is_allowed():
     df = pd.DataFrame({"a": [1, 5]})
     result = apply_sql_query(df, "SELECT iif(a > 2, 'big', 'small') AS size FROM df")  # codespell:ignore iif
     assert list(result["size"]) == ["small", "big"]
+
+
+def _query_frame():
+    return pd.DataFrame(
+        {
+            "name": ["A", "B", "C"],
+            "value": [10, 20, 30],
+            "tags": [["x", "y"], ["z"], []],
+            "meta": [{"k": 1}, {"k": 2}, None],
+        }
+    )
+
+
+def _geometry_first_geo():
+    return gpd.GeoDataFrame(
+        {"geometry": [Point(0, 0), Point(1, 1)], "name": ["A", "B"], "tags": [["x"], []]},
+        crs="EPSG:4326",
+    )
+
+
+def _repeat_index_geo():
+    return gpd.GeoDataFrame(
+        {"name": ["A", "B", "C"], "tags": [["x"], ["y"], ["z"]]},
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        index=[0, 0, 1],
+        crs="EPSG:4326",
+    )
+
+
+@pytest.mark.parametrize(
+    "make, query, columns",
+    [
+        (_query_frame, "SELECT * FROM df", None),
+        (_query_frame, "SELECT name FROM df WHERE value > 15", None),
+        (
+            _query_frame,
+            "SELECT df.*, je.value AS species FROM df, json_each(df.tags) AS je ORDER BY df.name, je.id",
+            None,
+        ),
+        (_query_frame, "SELECT count(*) AS n FROM df", None),
+        (_query_frame, "SELECT 1 AS one FROM df", None),
+        (_query_frame, "SELECT name FROM df", ["name", "value"]),
+        (_query_frame, "SELECT value, NAME FROM df ORDER BY value DESC", ["value", "tags", "name"]),
+        (_repeat_index_geo, "SELECT name, geometry FROM df", None),
+        (_repeat_index_geo, "SELECT * FROM df", None),
+        (_repeat_index_geo, "SELECT * FROM df", ["geometry", "name"]),
+        (_geometry_first_geo, "SELECT * FROM df", None),
+    ],
+)
+def test_query_results_match_sanitize_then_query(make, query, columns):
+    df = make()
+    expected = apply_sql_query(sanitize_keeping_geometry(df), query, columns=columns, sanitize=False)
+    result = apply_sql_query(df, query, columns=columns)
+    pd.testing.assert_frame_equal(result, expected)
+    if isinstance(expected, gpd.GeoDataFrame):
+        assert result.crs == expected.crs
+
+
+def test_query_sanitizes_only_the_columns_it_reads(monkeypatch):
+    seen = []
+    real = _sanitize.sanitize_for_arrow
+
+    def spy(df, *args, **kwargs):
+        seen.append(list(df.columns))
+        return real(df, *args, **kwargs)
+
+    monkeypatch.setattr(_sanitize, "sanitize_for_arrow", spy)
+    apply_sql_query(_query_frame(), "SELECT name FROM df WHERE value > 15")
+    assert seen == [["name", "value"]]
+
+
+def test_query_reading_no_column_keeps_rows():
+    assert apply_sql_query(_query_frame(), "SELECT count(*) AS n FROM df")["n"].iloc[0] == 3
+
+
+def test_unread_unsupported_column_does_not_block_query():
+    result = apply_sql_query(_query_frame(), "SELECT name FROM df", sanitize=False)
+    assert list(result["name"]) == ["A", "B", "C"]
+
+
+def test_query_error_messages_survive_the_column_probe():
+    with pytest.raises(ValueError, match="SQL query failed: no such column: nope"):
+        apply_sql_query(_query_frame(), "SELECT nope FROM df")
