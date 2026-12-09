@@ -1,9 +1,13 @@
-from typing import Annotated, Any, Callable, ParamSpec, TypeVar, Union, get_origin
+import functools
+from typing import Annotated, Any, Callable, ParamSpec, TypeVar, Union, get_args, get_origin
 
+import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pa_typing
-from pydantic import Field, GetJsonSchemaHandler
+from geopandas.array import GeometryArray, GeometryDtype  # type: ignore[import-untyped]
+from pandera.errors import SchemaError, SchemaInitError
+from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import JsonSchemaValue, WithJsonSchema
 from pydantic_core import core_schema as cs
@@ -94,8 +98,45 @@ class EmptyDataFrameModel(JsonSerializableDataFrameModel):
 
 DataFrameSchema = TypeVar("DataFrameSchema", bound=JsonSerializableDataFrameModel)
 
+
+def _validate_frame(obj: Any, schema_model: type[pa.DataFrameModel]) -> pd.DataFrame:
+    # pandera's pydantic hook, except it validates in place on a shallow copy instead of deep-copying.
+    try:
+        schema = schema_model.to_schema()
+    except SchemaInitError as exc:
+        raise ValueError(f"{schema_model.__name__} cannot be converted to a DataFrameSchema:\n{exc}") from exc
+    data = pa_typing.DataFrame.from_format(obj, schema_model.__config__).copy(deep=False)
+    if isinstance(data, gpd.GeoDataFrame):
+        # The CRS lives on the GeometryArray, which a shallow copy shares; a fresh array over
+        # the same buffer keeps set_crs/.crs on the output off the caller.
+        for col in data.columns[data.dtypes == GeometryDtype()]:
+            arr = data[col].values
+            data[col] = GeometryArray(arr.to_numpy(), crs=arr.crs)
+    try:
+        valid = schema.validate(data, inplace=True)
+    except SchemaError as exc:
+        raise ValueError(str(exc)) from exc
+    return pa_typing.DataFrame.to_format(valid, schema_model.__config__)
+
+
+class _ShallowCopyValidation:
+    """Replaces pandera's pydantic validation of `pa_typing.DataFrame[Schema]`.
+
+    A shallow copy is enough: pandera's defaults, coercion and missing columns replace whole
+    columns, copy-on-write (turned on in `ecoscope.platform`) keeps in-place writes off the caller,
+    and each geometry column gets its own GeometryArray so CRS changes stay off it too.
+    """
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> cs.CoreSchema:
+        (schema_model,) = get_args(source)
+        if isinstance(schema_model, TypeVar):
+            return handler(source)
+        return cs.no_info_plain_validator_function(functools.partial(_validate_frame, schema_model=schema_model))
+
+
 DataFrame = Annotated[
     pa_typing.DataFrame[DataFrameSchema],
+    _ShallowCopyValidation(),
     # pa.typing.DataFrame is very hard to meaningfully serialize to JSON. Pandera itself
     # does not yet support this, see: https://github.com/unionai-oss/pandera/issues/421.
     # The "ideal" workaround I think involves overriding `__get_pydantic_json_schema__`,
