@@ -2,9 +2,13 @@ import pytest
 from pydantic import ValidationError
 
 from ecoscope.platform.tasks.analysis._burned_area import (
+    _IGBP_CODE,
+    NOT_BURNABLE,
     YEARS_BURNED_CLASSES,
     YEARS_SINCE_CLASSES,
+    ExcludeLandCover,
     FirePalette,
+    _band_description,
     _rgba,
     palette_colors,
 )
@@ -47,6 +51,31 @@ def test_classes_have_a_label_per_edge():
         assert edges == sorted(edges)
     assert YEARS_BURNED_CLASSES[1] == ["1", "2–3", "4–6", "7–10", "11–15", "16–20", "21+"]
     assert YEARS_SINCE_CLASSES[1] == ["< 1", "1–2", "2–5", "5–10", "10–15", "15–20", "20+"]
+
+
+def test_default_exclusions_are_the_igbp_codes_for_land_that_cannot_burn():
+    # MODIS/061/MCD12Q1 LC_Type1: 12 croplands, 13 urban, 15 snow and ice, 16 barren, 17 water
+    assert sorted(_IGBP_CODE[c] for c in NOT_BURNABLE) == [12, 13, 15, 16, 17]
+    assert len(_IGBP_CODE) == 17 and _IGBP_CODE["permanent_wetlands"] == 11
+
+
+def test_exclude_land_cover_is_a_labelled_multi_select_defaulting_to_not_burnable():
+    from pydantic import TypeAdapter
+
+    schema = TypeAdapter(ExcludeLandCover).json_schema()
+    assert schema["uniqueItems"] and schema["default"] == NOT_BURNABLE
+    titles = {o["const"]: o["title"] for o in schema["items"]["oneOf"]}
+    assert len(titles) == 17 and titles["urban_and_built_up_lands"] == "Urban and Built-up Lands"
+    assert TypeAdapter(ExcludeLandCover).validate_python([]) == []  # nothing excluded is allowed
+
+
+def test_band_description_names_what_nan_stands_for():
+    assert _band_description("years_burned", []) == (
+        "Years burned (0 = never burned; NaN = outside the area, water or unmapped)"
+    )
+    assert _band_description("years_since_fire", ["croplands", "water_bodies"]).endswith(
+        "; NaN = outside the area, water or unmapped; excluded land cover: croplands, water bodies)"
+    )
 
 
 def test_rgba():
@@ -115,8 +144,8 @@ def legend_of(monkeypatch):
             update={"since": max(tr.since, clamped.since), "until": min(tr.until, clamped.until)}
         ),
     )
-    monkeypatch.setattr(ba, "years_burned_image", lambda image, time_range: MagicMock())
-    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "years_burned_image", lambda image, time_range, exclude: MagicMock())
+    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range, exclude: MagicMock())
     monkeypatch.setattr(ba, "_class_index", lambda img, edges: MagicMock())
     monkeypatch.setattr("ee.Image", MagicMock())
     monkeypatch.setattr("ee.ImageCollection", MagicMock())
@@ -206,7 +235,7 @@ def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
             ds.write(raw, 1)
         tif = mem.read()
     monkeypatch.setattr(ba, "data_period", lambda image, tr: tr)
-    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range, exclude: MagicMock())
     monkeypatch.setattr("ee.Geometry", MagicMock())
     monkeypatch.setattr("requests.get", lambda url, timeout: MagicMock(content=tif))
     aoi = gpd.GeoDataFrame({"name": ["Mara / Serengeti"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
@@ -224,6 +253,7 @@ def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
         out = ds.read(1)
         assert np.isnan(out[0]).all() and out[1].tolist() == [-1, 2.5]
         assert np.isnan(ds.nodata) and ds.descriptions[0].startswith("Years since fire (-1 = no fire")
+        assert "excluded land cover: croplands" in ds.descriptions[0]
 
 
 # Live Earth Engine: Mara / Serengeti burns most years, so 2015–2020 has burned and unburned pixels.
@@ -314,3 +344,28 @@ def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
         assert set(np.unique(inside)) <= set(range(7))  # whole years, at most the 6 the period touches
     else:
         assert inside.min() >= -1 and burned.max() <= 6  # -1 = no fire; never more than the period's length
+
+
+@pytest.mark.io
+@pytest.mark.parametrize("metric", ["years_burned", "years_since_fire"])
+def test_geotiff_leaves_out_water_and_excluded_land_cover(client, tmp_path, metric):
+    """Lake Ihema (Akagera NP) is water in MCD64A1's QA band; it must be no data, not "never burned"."""
+    import geopandas as gpd
+    import numpy as np
+    import rasterio
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis._burned_area import export_fire_geotiff
+
+    lake = gpd.GeoDataFrame({"name": ["Lake Ihema"]}, geometry=[box(30.76, -1.92, 30.80, -1.86)], crs="EPSG:4326")
+    path = export_fire_geotiff(
+        client=client,
+        aoi=lake,
+        image=_MODIS,
+        time_range=_period((2015, 1, 1), (2020, 12, 31, 23, 59, 59)),
+        metric=metric,
+        root_path=str(tmp_path),
+    )
+    with rasterio.open(path) as ds:
+        values = ds.read(1)
+    assert np.isnan(values).mean() > 0.5  # mostly open water

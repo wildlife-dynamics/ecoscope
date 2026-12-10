@@ -6,13 +6,14 @@ Both maps use fixed class breaks so they stay comparable between areas and runs.
 import logging
 from datetime import datetime
 from functools import reduce
-from typing import Annotated, Literal, Sequence
+from typing import Annotated, Literal, Sequence, get_args
 
 from pydantic import BaseModel, Field, model_validator
 from wt_registry import register
 
 from ecoscope.platform.annotations import AdvancedField, AnyGeoDataFrame
 from ecoscope.platform.connections import EarthEngineClient
+from ecoscope.platform.jsonschema import labeled_literal_items
 from ecoscope.platform.tasks.filter._filter import TimeRange
 from ecoscope.platform.tasks.results._pydeck import BitmapLayerDefinition, LegendSegment, LegendValue
 from ecoscope.platform.tasks.transformation._crs import ensure_wgs84
@@ -49,6 +50,61 @@ _PRESETS: dict[str, tuple[float, float]] = {
     "RdYlBu": (0.05, 0.95),
     "YlOrBr_r": (0.15, 1.0),
 }
+
+
+# MODIS MCD12Q1 LC_Type1 (IGBP) classes, in code order 1-17.
+LandCoverClass = Literal[
+    "evergreen_needleleaf_forests",
+    "evergreen_broadleaf_forests",
+    "deciduous_needleleaf_forests",
+    "deciduous_broadleaf_forests",
+    "mixed_forests",
+    "closed_shrublands",
+    "open_shrublands",
+    "woody_savannas",
+    "savannas",
+    "grasslands",
+    "permanent_wetlands",
+    "croplands",
+    "urban_and_built_up_lands",
+    "cropland_natural_vegetation_mosaics",
+    "permanent_snow_and_ice",
+    "barren",
+    "water_bodies",
+]
+_IGBP_CODE = {name: code for code, name in enumerate(get_args(LandCoverClass), start=1)}
+# Land where a fire regime doesn't apply. Wetlands and crop/natural mosaics burn as vegetation, so they stay in.
+NOT_BURNABLE: list[LandCoverClass] = [
+    "croplands",
+    "urban_and_built_up_lands",
+    "permanent_snow_and_ice",
+    "barren",
+    "water_bodies",
+]
+_LAND_COVER = "MODIS/061/MCD12Q1"
+
+ExcludeLandCover = Annotated[
+    list[LandCoverClass],
+    AdvancedField(
+        default=NOT_BURNABLE,
+        title="Exclude Land Cover",
+        description=(
+            "MODIS land-cover classes (MCD12Q1) to leave out, so the fire statistics cover only land that can "
+            "burn. Uses the land-cover year nearest the end of the analysis period. Water and cells MODIS never "
+            "mapped are always left out."
+        ),
+        json_schema_extra={
+            "uniqueItems": True,
+            **labeled_literal_items(
+                LandCoverClass,
+                {
+                    "urban_and_built_up_lands": "Urban and Built-up Lands",
+                    "cropland_natural_vegetation_mosaics": "Cropland/Natural Vegetation Mosaics",
+                },
+            ),
+        },
+    ),
+]
 
 
 class FirePalette(BaseModel):
@@ -140,19 +196,40 @@ def _burn_dates(image: str, time_range: TimeRange):
     return ee.ImageCollection(image).filterDate(_ms(time_range.since), _ms(time_range.until)).select("BurnDate")
 
 
-def years_burned_image(image: str, time_range: TimeRange):
-    """Number of calendar years each pixel burned in (any month counts); never burned = 0."""
+def burnable_mask(image: str, time_range: TimeRange, exclude: Sequence[str] = ()):
+    """1 where fire statistics apply, masked elsewhere: land MODIS mapped in at least one month of the period
+    (MCD64A1 QA bit 0 land, bit 1 valid data), and not in an `exclude`d MCD12Q1 land-cover class."""
+    import ee
+
+    qa = ee.ImageCollection(image).filterDate(_ms(time_range.since), _ms(time_range.until)).select("QA")
+    mask = qa.map(lambda q: q.bitwiseAnd(0b11).eq(0b11)).max()
+    if exclude:
+        until = _ms(time_range.until)
+        years = ee.ImageCollection(_LAND_COVER).map(
+            lambda img: img.set("gap", ee.Number(img.get("system:time_start")).subtract(until).abs())
+        )
+        land_cover = ee.Image(years.sort("gap").first()).select("LC_Type1")  # the year nearest the period's end
+        codes = [_IGBP_CODE[c] for c in exclude]
+        mask = mask.And(land_cover.remap(codes, [0] * len(codes), 1))
+    return mask.selfMask()
+
+
+def years_burned_image(image: str, time_range: TimeRange, exclude: Sequence[str] = ()):
+    """Number of calendar years each pixel burned in (any month counts); never burned = 0.
+    Masked outside `burnable_mask`."""
     import ee
 
     def burn_year(img):
         year = ee.Date(img.get("system:time_start")).get("year")
-        return ee.Image.constant(year).toInt16().updateMask(img.gt(0))  # BurnDate: 0 unburned, <0 unmapped
+        # Earth Engine masks BurnDate wherever there was no burn (unburned, water or unmapped)
+        return ee.Image.constant(year).toInt16().updateMask(img.gt(0))
 
-    return _burn_dates(image, time_range).map(burn_year).reduce(ee.Reducer.countDistinctNonNull()).unmask(0)
+    burned = _burn_dates(image, time_range).map(burn_year).reduce(ee.Reducer.countDistinctNonNull())
+    return burned.unmask(0).updateMask(burnable_mask(image, time_range, exclude))
 
 
-def years_since_fire_image(image: str, time_range: TimeRange):
-    """Years from the last burn to the end of `time_range`; masked where it never burned."""
+def years_since_fire_image(image: str, time_range: TimeRange, exclude: Sequence[str] = ()):
+    """Years from the last burn to the end of `time_range`; never burned = -1. Masked outside `burnable_mask`."""
     import ee
 
     def burn_ms(img):
@@ -160,7 +237,8 @@ def years_since_fire_image(image: str, time_range: TimeRange):
         return ee.Image.constant(jan1).add(img.subtract(1).multiply(_DAY_MS)).toDouble().updateMask(img.gt(0))
 
     last_burn = _burn_dates(image, time_range).map(burn_ms).max()
-    return ee.Image.constant(_ms(time_range.until)).subtract(last_burn).divide(365.25 * _DAY_MS)
+    years = ee.Image.constant(_ms(time_range.until)).subtract(last_burn).divide(365.25 * _DAY_MS)
+    return years.unmask(-1).updateMask(burnable_mask(image, time_range, exclude))
 
 
 def _legend_values(labels: list[str], colors: list[str], edges: Sequence[float], longest: float) -> list[LegendValue]:
@@ -187,7 +265,6 @@ def _ee_geometry(aoi: AnyGeoDataFrame):
 def _thumbnail_layer(vis, aoi: AnyGeoDataFrame, opacity: float, legend: LegendSegment) -> BitmapLayerDefinition:
     import base64
 
-    import ee
     import requests
 
     geom = _ee_geometry(aoi)
@@ -214,13 +291,14 @@ def create_fire_frequency_layer(
         Field(description="Colours from areas that burned in 1 year (first) to the most years (last)."),
     ],
     opacity: Annotated[float, AdvancedField(0.9, title="Fire Layer Opacity", ge=0.0, le=1.0)] = 0.9,
+    exclude_land_cover: ExcludeLandCover = NOT_BURNABLE,
 ) -> BitmapLayerDefinition:
     """Map of how many years each pixel burned in `time_range`, in fixed classes. Never burned is transparent."""
     aoi = ensure_wgs84(aoi)
     time_range = data_period(image, time_range)
     edges, labels = YEARS_BURNED_CLASSES
     colors = palette_colors(palette, len(labels))
-    years = years_burned_image(image, time_range)
+    years = years_burned_image(image, time_range, exclude_land_cover)
     vis = (
         _class_index(years, edges).updateMask(years.gte(edges[0])).visualize(min=0, max=len(labels) - 1, palette=colors)
     )
@@ -254,6 +332,7 @@ def create_time_since_fire_layer(
         ),
     ] = "none",
     opacity: Annotated[float, AdvancedField(0.9, title="Fire Layer Opacity", ge=0.0, le=1.0)] = 0.9,
+    exclude_land_cover: ExcludeLandCover = NOT_BURNABLE,
 ) -> BitmapLayerDefinition:
     """Map of years since the last fire, counted back from the end of `time_range` (or of the newest
     image, if the data stops earlier; the legend names the date used), in fixed classes.
@@ -264,13 +343,13 @@ def create_time_since_fire_layer(
     time_range = data_period(image, time_range)
     edges, labels = YEARS_SINCE_CLASSES
     colors = palette_colors(palette, len(labels))
-    years = years_since_fire_image(image, time_range)
-    idx = _class_index(years, edges)
+    years = years_since_fire_image(image, time_range, exclude_land_cover)
+    idx = _class_index(years, edges).updateMask(years.gte(edges[0]))
     values = _legend_values(labels, colors, edges, (time_range.until - time_range.since).days / 365.25)
     vis = idx.visualize(min=0, max=len(labels) - 1, palette=colors)
     if unburned_color != "none":
         # never burned in the record: its own layer under the fire classes, with its own opacity
-        never = idx.unmask(-1).eq(-1).selfMask()
+        never = years.eq(-1).selfMask()
         under = never.visualize(palette=[unburned_color[:7]], opacity=_alpha(unburned_color))
         vis = ee.ImageCollection([under, vis]).mosaic()
         values.append(LegendValue(label=f"No fire since {time_range.since:%b %Y}", color=_rgba(unburned_color)))
@@ -279,9 +358,17 @@ def create_time_since_fire_layer(
 
 
 _BAND_DESCRIPTIONS = {
-    "years_burned": "Years burned (0 = never burned; NaN = outside the area)",
-    "years_since_fire": "Years since fire (-1 = no fire on record, exclude before averaging; NaN = outside the area)",
+    "years_burned": "Years burned (0 = never burned",
+    "years_since_fire": "Years since fire (-1 = no fire on record, exclude before averaging",
 }
+
+
+def _band_description(metric: str, exclude: Sequence[str]) -> str:
+    """The band's values, including what NaN stands for, e.g. for QGIS/ArcGIS layer properties."""
+    nan = "outside the area, water or unmapped"
+    if exclude:
+        nan += "; excluded land cover: " + ", ".join(c.replace("_", " ") for c in exclude)
+    return f"{_BAND_DESCRIPTIONS[metric]}; NaN = {nan})"
 
 
 @register(tags=["io", "no-cache"])
@@ -293,14 +380,15 @@ def export_fire_geotiff(
     metric: Annotated[Literal["years_burned", "years_since_fire"], Field(description="What each pixel holds")],
     root_path: Annotated[str, Field(description="Root path to write the GeoTIFF to")],
     scale: Annotated[int, AdvancedField(500, title="GeoTIFF Pixel Size", description="Metres (MODIS is 500 m)")] = 500,
+    exclude_land_cover: ExcludeLandCover = NOT_BURNABLE,
 ) -> Annotated[str, Field(description="Path to the GeoTIFF")]:
-    """Write the metric over `aoi` as a float32 GeoTIFF (EPSG:4326). Outside the AOI is no data (NaN).
-    years_burned: never burned = 0. years_since_fire: never burned = -1."""
+    """Write the metric over `aoi` as a float32 GeoTIFF (EPSG:4326). No data (NaN) outside the AOI, on water,
+    where MODIS never mapped and on excluded land cover. years_burned: never burned = 0.
+    years_since_fire: never burned = -1."""
     import os
     import re
     import tempfile
 
-    import ee
     import numpy as np
     import rasterio  # type: ignore[import-untyped]
     import requests
@@ -310,11 +398,8 @@ def export_fire_geotiff(
     aoi = ensure_wgs84(aoi)
     time_range = data_period(image, time_range)
     geom = _ee_geometry(aoi)
-    img = (
-        years_burned_image(image, time_range)
-        if metric == "years_burned"
-        else years_since_fire_image(image, time_range).unmask(-1)
-    )
+    build = years_burned_image if metric == "years_burned" else years_since_fire_image
+    img = build(image, time_range, exclude_land_cover)
     url = (
         img.clip(geom)
         .unmask(-9999)
@@ -334,7 +419,7 @@ def export_fire_geotiff(
             data[(data == -9999) | ~np.isfinite(data)] = np.nan  # EE writes the clipped-away area as -inf
             ds.write(data, 1)
             ds.nodata = np.nan
-            ds.set_band_description(1, _BAND_DESCRIPTIONS[metric])  # shows in QGIS/ArcGIS layer properties
+            ds.set_band_description(1, _band_description(metric, exclude_land_cover))  # shows in QGIS/ArcGIS
         with open(tmp, "rb") as f:
             content = f.read()
     finally:
