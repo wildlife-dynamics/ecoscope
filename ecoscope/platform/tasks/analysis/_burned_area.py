@@ -52,36 +52,15 @@ _PRESETS: dict[str, tuple[float, float]] = {
 }
 
 
-# MODIS MCD12Q1 LC_Type1 (IGBP) classes, in code order 1-17.
+# Google Dynamic World V1 classes (10 m, from mid-2015), in label order 0-8.
 LandCoverClass = Literal[
-    "evergreen_needleleaf_forests",
-    "evergreen_broadleaf_forests",
-    "deciduous_needleleaf_forests",
-    "deciduous_broadleaf_forests",
-    "mixed_forests",
-    "closed_shrublands",
-    "open_shrublands",
-    "woody_savannas",
-    "savannas",
-    "grasslands",
-    "permanent_wetlands",
-    "croplands",
-    "urban_and_built_up_lands",
-    "cropland_natural_vegetation_mosaics",
-    "permanent_snow_and_ice",
-    "barren",
-    "water_bodies",
+    "water", "trees", "grass", "flooded_vegetation", "crops", "shrub_and_scrub", "built", "bare", "snow_and_ice"
 ]
-_IGBP_CODE = {name: code for code, name in enumerate(get_args(LandCoverClass), start=1)}
-# Land where a fire regime doesn't apply. Wetlands and crop/natural mosaics burn as vegetation, so they stay in.
-NOT_BURNABLE: list[LandCoverClass] = [
-    "croplands",
-    "urban_and_built_up_lands",
-    "permanent_snow_and_ice",
-    "barren",
-    "water_bodies",
-]
-_LAND_COVER = "MODIS/061/MCD12Q1"
+_LAND_COVER_CODE = {name: code for code, name in enumerate(get_args(LandCoverClass))}
+# Land where a fire regime doesn't apply. Flooded vegetation (wetlands) burns, so it stays in.
+NOT_BURNABLE: list[LandCoverClass] = ["water", "crops", "built", "bare", "snow_and_ice"]
+_LAND_COVER = "GOOGLE/DYNAMICWORLD/V1"
+_LAND_COVER_FIRST_YEAR_END = datetime(2016, 7, 1)  # Dynamic World starts in late June 2015
 
 ExcludeLandCover = Annotated[
     list[LandCoverClass],
@@ -89,18 +68,14 @@ ExcludeLandCover = Annotated[
         default=NOT_BURNABLE,
         title="Exclude Land Cover",
         description=(
-            "MODIS land-cover classes (MCD12Q1) to leave out, so the fire statistics cover only land that can "
-            "burn. Uses the land-cover year nearest the end of the analysis period. Water and cells MODIS never "
-            "mapped are always left out."
+            "Dynamic World land-cover classes to leave out, so the fire statistics cover only land that can burn. "
+            "Uses the most common class over the last year of the analysis period (the first year of Dynamic "
+            "World, 2015-16, for earlier periods). Cells MODIS flags as water or never mapped are always left out."
         ),
         json_schema_extra={
             "uniqueItems": True,
             **labeled_literal_items(
-                LandCoverClass,
-                {
-                    "urban_and_built_up_lands": "Urban and Built-up Lands",
-                    "cropland_natural_vegetation_mosaics": "Cropland/Natural Vegetation Mosaics",
-                },
+                LandCoverClass, {"shrub_and_scrub": "Shrub and Scrub", "snow_and_ice": "Snow and Ice"}
             ),
         },
     ),
@@ -198,18 +173,19 @@ def _burn_dates(image: str, time_range: TimeRange):
 
 def burnable_mask(image: str, time_range: TimeRange, exclude: Sequence[str] = ()):
     """1 where fire statistics apply, masked elsewhere: land MODIS mapped in at least one month of the period
-    (MCD64A1 QA bit 0 land, bit 1 valid data), and not in an `exclude`d MCD12Q1 land-cover class."""
+    (MCD64A1 QA bit 0 land, bit 1 valid data), and not in an `exclude`d Dynamic World class over the
+    period's last year."""
+    from datetime import timedelta
+
     import ee
 
     qa = ee.ImageCollection(image).filterDate(_ms(time_range.since), _ms(time_range.until)).select("QA")
     mask = qa.map(lambda q: q.bitwiseAnd(0b11).eq(0b11)).max()
     if exclude:
-        until = _ms(time_range.until)
-        years = ee.ImageCollection(_LAND_COVER).map(
-            lambda img: img.set("gap", ee.Number(img.get("system:time_start")).subtract(until).abs())
-        )
-        land_cover = ee.Image(years.sort("gap").first()).select("LC_Type1")  # the year nearest the period's end
-        codes = [_IGBP_CODE[c] for c in exclude]
+        end = max(time_range.until, _LAND_COVER_FIRST_YEAR_END.replace(tzinfo=time_range.until.tzinfo))
+        year = ee.ImageCollection(_LAND_COVER).filterDate(_ms(end - timedelta(days=365)), _ms(end))
+        land_cover = year.select("label").mode()  # most common class; Earth Engine evaluates it at each output's scale
+        codes = [_LAND_COVER_CODE[c] for c in exclude]
         mask = mask.And(land_cover.remap(codes, [0] * len(codes), 1))
     return mask.selfMask()
 
@@ -357,18 +333,17 @@ def create_time_since_fire_layer(
     return _thumbnail_layer(vis, aoi, opacity, legend)
 
 
-_BAND_DESCRIPTIONS = {
-    "years_burned": "Years burned (0 = never burned",
-    "years_since_fire": "Years since fire (-1 = no fire on record, exclude before averaging",
-}
-
-
 def _band_description(metric: str, exclude: Sequence[str]) -> str:
     """The band's values, including what NaN stands for, e.g. for QGIS/ArcGIS layer properties."""
+    values = (
+        "Years burned (0 = never burned"
+        if metric == "years_burned"
+        else "Years since fire (-1 = no fire on record, exclude before averaging"
+    )
     nan = "outside the area, water or unmapped"
     if exclude:
         nan += "; excluded land cover: " + ", ".join(c.replace("_", " ") for c in exclude)
-    return f"{_BAND_DESCRIPTIONS[metric]}; NaN = {nan})"
+    return f"{values}; NaN = {nan})"
 
 
 @register(tags=["io", "no-cache"])

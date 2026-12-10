@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from ecoscope.platform.tasks.analysis._burned_area import (
-    _IGBP_CODE,
+    _LAND_COVER_CODE,
     NOT_BURNABLE,
     YEARS_BURNED_CLASSES,
     YEARS_SINCE_CLASSES,
@@ -53,10 +53,10 @@ def test_classes_have_a_label_per_edge():
     assert YEARS_SINCE_CLASSES[1] == ["< 1", "1–2", "2–5", "5–10", "10–15", "15–20", "20+"]
 
 
-def test_default_exclusions_are_the_igbp_codes_for_land_that_cannot_burn():
-    # MODIS/061/MCD12Q1 LC_Type1: 12 croplands, 13 urban, 15 snow and ice, 16 barren, 17 water
-    assert sorted(_IGBP_CODE[c] for c in NOT_BURNABLE) == [12, 13, 15, 16, 17]
-    assert len(_IGBP_CODE) == 17 and _IGBP_CODE["permanent_wetlands"] == 11
+def test_default_exclusions_are_the_dynamic_world_labels_for_land_that_cannot_burn():
+    # GOOGLE/DYNAMICWORLD/V1 label: 0 water, 4 crops, 6 built, 7 bare, 8 snow and ice
+    assert sorted(_LAND_COVER_CODE[c] for c in NOT_BURNABLE) == [0, 4, 6, 7, 8]
+    assert len(_LAND_COVER_CODE) == 9 and _LAND_COVER_CODE["flooded_vegetation"] == 3
 
 
 def test_exclude_land_cover_is_a_labelled_multi_select_defaulting_to_not_burnable():
@@ -65,7 +65,7 @@ def test_exclude_land_cover_is_a_labelled_multi_select_defaulting_to_not_burnabl
     schema = TypeAdapter(ExcludeLandCover).json_schema()
     assert schema["uniqueItems"] and schema["default"] == NOT_BURNABLE
     titles = {o["const"]: o["title"] for o in schema["items"]["oneOf"]}
-    assert len(titles) == 17 and titles["urban_and_built_up_lands"] == "Urban and Built-up Lands"
+    assert len(titles) == 9 and titles["shrub_and_scrub"] == "Shrub and Scrub"
     assert TypeAdapter(ExcludeLandCover).validate_python([]) == []  # nothing excluded is allowed
 
 
@@ -73,8 +73,8 @@ def test_band_description_names_what_nan_stands_for():
     assert _band_description("years_burned", []) == (
         "Years burned (0 = never burned; NaN = outside the area, water or unmapped)"
     )
-    assert _band_description("years_since_fire", ["croplands", "water_bodies"]).endswith(
-        "; NaN = outside the area, water or unmapped; excluded land cover: croplands, water bodies)"
+    assert _band_description("years_since_fire", ["crops", "snow_and_ice"]).endswith(
+        "; NaN = outside the area, water or unmapped; excluded land cover: crops, snow and ice)"
     )
 
 
@@ -253,7 +253,7 @@ def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
         out = ds.read(1)
         assert np.isnan(out[0]).all() and out[1].tolist() == [-1, 2.5]
         assert np.isnan(ds.nodata) and ds.descriptions[0].startswith("Years since fire (-1 = no fire")
-        assert "excluded land cover: croplands" in ds.descriptions[0]
+        assert "excluded land cover: water, crops, built" in ds.descriptions[0]
 
 
 # Live Earth Engine: Mara / Serengeti burns most years, so 2015–2020 has burned and unburned pixels.
@@ -346,10 +346,7 @@ def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
         assert inside.min() >= -1 and burned.max() <= 6  # -1 = no fire; never more than the period's length
 
 
-@pytest.mark.io
-@pytest.mark.parametrize("metric", ["years_burned", "years_since_fire"])
-def test_geotiff_leaves_out_water_and_excluded_land_cover(client, tmp_path, metric):
-    """Lake Ihema (Akagera NP) is water in MCD64A1's QA band; it must be no data, not "never burned"."""
+def _nan_share(client, tmp_path, bounds, **kwargs):
     import geopandas as gpd
     import numpy as np
     import rasterio
@@ -357,15 +354,29 @@ def test_geotiff_leaves_out_water_and_excluded_land_cover(client, tmp_path, metr
 
     from ecoscope.platform.tasks.analysis._burned_area import export_fire_geotiff
 
-    lake = gpd.GeoDataFrame({"name": ["Lake Ihema"]}, geometry=[box(30.76, -1.92, 30.80, -1.86)], crs="EPSG:4326")
+    aoi = gpd.GeoDataFrame({"name": ["test"]}, geometry=[box(*bounds)], crs="EPSG:4326")
     path = export_fire_geotiff(
         client=client,
-        aoi=lake,
+        aoi=aoi,
         image=_MODIS,
         time_range=_period((2015, 1, 1), (2020, 12, 31, 23, 59, 59)),
-        metric=metric,
+        metric="years_burned",
         root_path=str(tmp_path),
+        **kwargs,
     )
     with rasterio.open(path) as ds:
-        values = ds.read(1)
-    assert np.isnan(values).mean() > 0.5  # mostly open water
+        return float(np.isnan(ds.read(1)).mean())
+
+
+@pytest.mark.io
+def test_qa_mask_alone_leaves_out_a_lake(client, tmp_path):
+    """Lake Ihema (Akagera NP) is water in MCD64A1's QA band: no data even with no land cover excluded."""
+    assert _nan_share(client, tmp_path, (30.76, -1.92, 30.80, -1.86), exclude_land_cover=[]) > 0.5
+
+
+@pytest.mark.io
+def test_land_cover_leaves_out_a_city(client, tmp_path):
+    """Central Kigali is built-up: kept with nothing excluded, left out by the default exclusions."""
+    kigali = (30.05, -1.96, 30.09, -1.93)
+    assert _nan_share(client, tmp_path / "all", kigali, exclude_land_cover=[]) < 0.1
+    assert _nan_share(client, tmp_path / "default", kigali) > 0.5
