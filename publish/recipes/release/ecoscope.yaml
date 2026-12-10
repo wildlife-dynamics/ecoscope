@@ -86,7 +86,7 @@ outputs:
         - geoarrow-pyarrow >=0.2.0,<0.3
         # io-core caps this in its pyproject but not its recipe; geoarrow-pyarrow 0.2 breaks on 0.4
         - geoarrow-c <0.4
-        - ecoscope-earthranger-io-core >=0.0.29,<0.1.0
+        - ecoscope-earthranger-io-core >=0.0.31,<0.1.0
     tests:
       - python:
           imports:
