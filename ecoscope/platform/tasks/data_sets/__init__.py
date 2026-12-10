@@ -17,6 +17,10 @@ from ._read import (
     read_patrol_tracks_table,
     read_patrol_trajectories_table,
     read_spatial_feature_groups_table,
+    read_subject_day_night_table,
+    read_subject_nsd_table,
+    read_subject_relocations_table,
+    read_subject_trajectories_table,
 )
 from ._select import select_spatial_features_group
 from ._sources import (
@@ -27,6 +31,10 @@ from ._sources import (
     PatrolTracksTable,
     PatrolTrajectoriesTable,
     SpatialFeatureGroupsTable,
+    SubjectDayNightTable,
+    SubjectNsdTable,
+    SubjectRelocationsTable,
+    SubjectTrajectoriesTable,
     slots_of,
 )
 from ._steps import apply_processing_steps, processing_step_schemas
@@ -39,6 +47,10 @@ __all__ = [
     "PatrolTracksTable",
     "PatrolTrajectoriesTable",
     "SpatialFeatureGroupsTable",
+    "SubjectDayNightTable",
+    "SubjectNsdTable",
+    "SubjectRelocationsTable",
+    "SubjectTrajectoriesTable",
     "add_details_to_patrol_events",
     "apply_processing_steps",
     "derive_data_set_tables",
@@ -55,6 +67,10 @@ __all__ = [
     "read_patrol_tracks_table",
     "read_patrol_trajectories_table",
     "read_spatial_feature_groups_table",
+    "read_subject_day_night_table",
+    "read_subject_nsd_table",
+    "read_subject_relocations_table",
+    "read_subject_trajectories_table",
     "select_spatial_features_group",
     "set_event_display_names",
     "slots_of",

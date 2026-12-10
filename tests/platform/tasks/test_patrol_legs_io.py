@@ -106,7 +106,9 @@ def test_get_patrol_segments_from_patrols_df_member_days_use_time_range_timezone
             time_range={"since": "2026-01-05T00:00:00Z", "until": "2026-01-06T00:00:00Z", "timezone": nairobi},
         )
     )
-    assert result["leg_member_days"].tolist()[0] == 6.0  # 3 members x 2 local days
+    # leg 1 runs 22:00-02:00 Nairobi time: 3 members x 2 local days for the patrol (3 in UTC);
+    # the other legs fall on the first of those days, so they add no new member-days
+    assert result["leg_member_days"].sum() == pytest.approx(6.0)
 
 
 def test_get_patrol_segments_from_patrols_df_raise_on_empty():
