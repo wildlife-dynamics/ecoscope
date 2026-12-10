@@ -346,9 +346,8 @@ def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
         assert inside.min() >= -1 and burned.max() <= 6  # -1 = no fire; never more than the period's length
 
 
-def _nan_share(client, tmp_path, bounds, **kwargs):
+def _years_burned(client, tmp_path, bounds, **kwargs):
     import geopandas as gpd
-    import numpy as np
     import rasterio
     from shapely.geometry import box
 
@@ -365,7 +364,13 @@ def _nan_share(client, tmp_path, bounds, **kwargs):
         **kwargs,
     )
     with rasterio.open(path) as ds:
-        return float(np.isnan(ds.read(1)).mean())
+        return ds.read(1)
+
+
+def _nan_share(client, tmp_path, bounds, **kwargs):
+    import numpy as np
+
+    return float(np.isnan(_years_burned(client, tmp_path, bounds, **kwargs)).mean())
 
 
 @pytest.mark.io
@@ -380,3 +385,16 @@ def test_land_cover_leaves_out_a_city(client, tmp_path):
     kigali = (30.05, -1.96, 30.09, -1.93)
     assert _nan_share(client, tmp_path / "all", kigali, exclude_land_cover=[]) < 0.1
     assert _nan_share(client, tmp_path / "default", kigali) > 0.5
+
+
+@pytest.mark.io
+def test_land_cover_never_drops_a_burned_cell(client, tmp_path):
+    """Excluding every land-cover class leaves only burned cells, and all of them: same count as excluding none."""
+    akagera_edge = (30.55, -1.90, 30.75, -1.60)
+    everything = list(_LAND_COVER_CODE)
+    burned = [
+        (_years_burned(client, tmp_path / name, akagera_edge, exclude_land_cover=ex) > 0).sum()
+        for name, ex in [("none", []), ("all", everything)]
+    ]
+    assert burned[0] > 100
+    assert burned[0] == burned[1]

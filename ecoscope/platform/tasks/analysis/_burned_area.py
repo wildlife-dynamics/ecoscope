@@ -70,7 +70,8 @@ ExcludeLandCover = Annotated[
         description=(
             "Dynamic World land-cover classes to leave out, so the fire statistics cover only land that can burn. "
             "Uses the most common class over the last year of the analysis period (the first year of Dynamic "
-            "World, 2015-16, for earlier periods). Cells MODIS flags as water or never mapped are always left out."
+            "World, 2015-16, for earlier periods). Cells where MODIS recorded a fire in the period are always kept. "
+            "Cells MODIS flags as water or never mapped are always left out."
         ),
         json_schema_extra={
             "uniqueItems": True,
@@ -173,8 +174,8 @@ def _burn_dates(image: str, time_range: TimeRange):
 
 def burnable_mask(image: str, time_range: TimeRange, exclude: Sequence[str] = ()):
     """1 where fire statistics apply, masked elsewhere: land MODIS mapped in at least one month of the period
-    (MCD64A1 QA bit 0 land, bit 1 valid data), and not in an `exclude`d Dynamic World class over the
-    period's last year."""
+    (MCD64A1 QA bit 0 land, bit 1 valid data), and either burned in the period or not in an `exclude`d
+    Dynamic World class over the period's last year, so land cover never removes a recorded fire."""
     from datetime import timedelta
 
     import ee
@@ -186,7 +187,9 @@ def burnable_mask(image: str, time_range: TimeRange, exclude: Sequence[str] = ()
         year = ee.ImageCollection(_LAND_COVER).filterDate(_ms(end - timedelta(days=365)), _ms(end))
         land_cover = year.select("label").mode()  # most common class; Earth Engine evaluates it at each output's scale
         codes = [_LAND_COVER_CODE[c] for c in exclude]
-        mask = mask.And(land_cover.remap(codes, [0] * len(codes), 1))
+        keep = land_cover.remap(codes, [0] * len(codes), 1).unmask(1)  # no land-cover data: keep
+        ever_burned = _burn_dates(image, time_range).max().gt(0).unmask(0)
+        mask = mask.And(ever_burned.Or(keep))
     return mask.selfMask()
 
 
