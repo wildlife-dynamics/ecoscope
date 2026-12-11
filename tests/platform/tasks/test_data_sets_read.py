@@ -12,6 +12,7 @@ from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import (
     CategoryValueTable,
     DataSetTable,
+    EventsTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
@@ -25,6 +26,7 @@ from ecoscope.platform.tasks.data_sets import (
     read_category_value_table,
     read_data_set_manifest,
     read_data_set_table,
+    read_events_table,
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
@@ -492,6 +494,58 @@ def test_a_skipped_events_table_binds_and_reads_its_id(tmp_path):
     assert len(out) == 0 and {"id", "event_type", "time", "patrol_id", "geometry"} <= set(out.columns)
 
 
+@pytest.fixture
+def events_gdf(patrol_events_gdf):
+    return patrol_events_gdf.assign(id=["e1", "e2", "e3"], event_details=[{"species": "elephant"}] * 3)
+
+
+def test_an_events_read_binds_a_patrol_events_table(tmp_path, events_gdf):
+    gather_data_sets(data_set="d", tables=typed({"patrol_events": events_gdf}), root_path=str(tmp_path))
+    df = read_events_table(
+        data_set_roots=json.dumps({"d": str(tmp_path)}), source=EventsTable(data_set="d", table="patrol_events")
+    )
+    assert {"geometry", "id", "event_type", "time", "patrol_id", "event_details"} <= set(df.columns)
+    assert df["patrol_id"].tolist() == events_gdf["patrol_id"].tolist()
+
+
+@pytest.mark.parametrize("rows", [slice(None), slice(0, 0)])
+def test_an_events_read_binds_an_events_table(tmp_path, events_gdf, rows):
+    frame = events_gdf.drop(columns="patrol_id").iloc[rows]
+    gather_data_sets(data_set="d", tables=typed({"events": frame}), root_path=str(tmp_path))
+    df = read_events_table(
+        data_set_roots=json.dumps({"d": str(tmp_path)}), source=EventsTable(data_set="d", table="events")
+    )
+    assert len(df) == len(frame) and {"geometry", "id", "event_type", "time"} <= set(df.columns)
+    assert df.geometry.name == "geometry"
+
+
+def subject_relocations():
+    from shapely.geometry import Point
+
+    return gpd.GeoDataFrame(
+        {
+            "groupby_col": ["s1"],
+            "subject_subtype": ["elephant"],
+            "fixtime": pd.to_datetime(["2024-01-01"], utc=True),
+        },
+        geometry=[Point(0, 0)],
+        crs="EPSG:4326",
+    )
+
+
+@pytest.mark.parametrize("table_type", ["subject_relocations", "patrol_tracks"])
+def test_an_events_read_refuses_a_table_without_event_roles(tmp_path, table_type):
+    frame = {"subject_relocations": subject_relocations, "patrol_tracks": patrol_tracks}[table_type]()
+    gather_data_sets(data_set="d", tables=typed({table_type: frame}), root_path=str(tmp_path))
+    with pytest.raises(DataSetSchemaError) as e:
+        read_events_table(
+            data_set_roots=json.dumps({"d": str(tmp_path)}), source=EventsTable(data_set="d", table=table_type)
+        )
+    problems = str(e.value).splitlines()
+    assert f"events: Id (slot_unfilled) in table {table_type} of d" in problems
+    assert f"events: Event type (slot_unfilled) in table {table_type} of d" in problems
+
+
 def test_an_empty_column_is_resolved_as_if_none_was_chosen(tmp_path, patrol_events_gdf):
     from ecoscope.platform.tasks.data_sets import derive_data_set_tables
 
@@ -596,6 +650,7 @@ def test_the_category_value_read_form_adds_a_column_per_slot():
         (read_category_value_table, CategoryValueTable),
         (read_patrol_tracks_table, PatrolTracksTable),
         (read_patrol_trajectories_table, PatrolTrajectoriesTable),
+        (read_events_table, EventsTable),
         (read_patrol_events_table, PatrolEventsTable),
         (read_patrol_legs_table, PatrolLegsTable),
         (read_spatial_feature_groups_table, SpatialFeatureGroupsTable),
@@ -624,6 +679,12 @@ PATROL_TRACKS = [
     {"slot": "dist_meters", "kind": "number", "role": "distance", "unit": "m", "default": "dist_meters"},
     {"slot": "timespan_seconds", "kind": "number", "role": "duration", "unit": "s", "default": "timespan_seconds"},
 ]
+EVENTS = [
+    {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},
+    {"slot": "id", "kind": "id", "role": "event_id", "default": "id"},
+    {"slot": "event_type", "kind": "category", "role": "event_type", "default": "event_type"},
+    {"slot": "time", "kind": "time", "default": "time"},
+]
 WIDGET_SLOTS = {
     "bar-chart table": [
         {"slot": "category", "kind": "category", "label": "Category"},
@@ -638,13 +699,9 @@ WIDGET_SLOTS = {
         {"slot": "heading", "kind": "number", "default": "heading", "label": "Heading"},
         {"slot": "junk_status", "kind": "boolean", "default": "junk_status", "label": "Junk status"},
     ],
-    "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events": [
-        {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},
-        {"slot": "id", "kind": "id", "role": "event_id", "default": "id"},
-        {"slot": "event_type", "kind": "category", "role": "event_type", "default": "event_type"},
-        {"slot": "time", "kind": "time", "default": "time"},
-        {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
-    ],
+    "event outputs events": EVENTS,
+    "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events": EVENTS
+    + [{"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"}],
     "patrol-effort-table and patrol-encounter-rate-stats patrol_legs": [
         {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
         {"slot": "patrol_segment_id", "kind": "id", "default": "patrol_segment_id"},
@@ -680,6 +737,7 @@ WIDGET_SLOTS = {
         (DataSetTable, "generic-table table"),
         (PatrolTracksTable, "patrol-encounter-rate-map patrol_tracks"),
         (PatrolTrajectoriesTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_tracks"),
+        (EventsTable, "event outputs events"),
         (PatrolEventsTable, "patrol-encounter-rate-map and patrol-encounter-rate-stats patrol_events"),
         (PatrolLegsTable, "patrol-effort-table and patrol-encounter-rate-stats patrol_legs"),
         (SpatialFeatureGroupsTable, "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups"),
@@ -783,10 +841,10 @@ def test_subject_relocations_read(tmp_path):
     assert {"subject_id", "subject_subtype", "fixtime", "subject_name", "geometry"} <= set(df.columns)
 
 
-def test_subject_reads_refuse_patrol_tracks_for_want_of_a_subject_subtype(tmp_path):
+def patrol_tracks():
     from shapely.geometry import LineString
 
-    frame = gpd.GeoDataFrame(
+    return gpd.GeoDataFrame(
         {
             "groupby_col": ["s1"],
             "segment_start": pd.to_datetime(["2024-01-01"], utc=True),
@@ -804,7 +862,10 @@ def test_subject_reads_refuse_patrol_tracks_for_want_of_a_subject_subtype(tmp_pa
         geometry=[LineString([(0, 0), (1, 1)])],
         crs="EPSG:4326",
     )
-    roots = subject_roots(tmp_path, {"patrol_tracks": frame})
+
+
+def test_subject_reads_refuse_patrol_tracks_for_want_of_a_subject_subtype(tmp_path):
+    roots = subject_roots(tmp_path, {"patrol_tracks": patrol_tracks()})
     with pytest.raises(DataSetSchemaError) as e:
         read_subject_trajectories_table(
             data_set_roots=roots,

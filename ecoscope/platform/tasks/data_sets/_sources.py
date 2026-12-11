@@ -163,7 +163,7 @@ class SubjectNsdTable(DataSetTable):
     columns: SubjectNsdColumns = Field(default_factory=SubjectNsdColumns, title="Columns")
 
 
-class PatrolEventsColumns(SlotColumns):
+class EventsColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot(
         "geometry", "geometry", geometry_type="point", default="geometry"
     )
@@ -172,6 +172,13 @@ class PatrolEventsColumns(SlotColumns):
         "event_type", "category", role="event_type", default="event_type"
     )
     time: str | SkipJsonSchema[None] = column_slot("time", "time", default="time")
+
+
+class EventsTable(DataSetTable):
+    columns: EventsColumns = Field(default_factory=EventsColumns, title="Columns")
+
+
+class PatrolEventsColumns(EventsColumns):
     patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
 
 
