@@ -6,6 +6,7 @@ from typing import Annotated, Any, cast
 
 import pandas as pd
 from pydantic import Field
+from wt_contracts import CodecRef
 from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback
 
@@ -28,6 +29,12 @@ from ecoscope.platform.tasks.io._incidents import _events_by_ids
 logger = logging.getLogger(__name__)
 
 _OPTION_KINDS = ("text", "category", "multi_category")
+
+# Descriptions follow EarthRanger's event type schemas, so their fields are not fixed,
+# but they are plain JSON, which is what lets a run's step cache store them.
+_PLAIN_JSON = CodecRef("wt_task.cache:JSON")
+ColumnDescriptions = Annotated[list[dict[str, Any]], _PLAIN_JSON]
+TypeOptions = Annotated[dict[str, list[dict[str, Any]]], _PLAIN_JSON]
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -137,7 +144,7 @@ def set_event_display_names(
 def describe_event_details(
     df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)],
     client: EarthRangerSource,
-) -> list[dict[str, Any]]:
+) -> ColumnDescriptions:
     """Describe one column per event detail field title of the event types in `df`, from their EarthRanger schemas.
 
     Fields with the same title across event types share one column; a second field with
@@ -339,7 +346,7 @@ def _type_options(
 
 
 @register(tags=["io"])
-def get_type_options(client: EarthRangerSource) -> dict[str, list[dict[str, Any]]]:
+def get_type_options(client: EarthRangerSource) -> TypeOptions:
     """Read the patrol types, event types and event categories of EarthRanger as column options."""
     api = as_backends(client).api
     categories = _event_categories(api)
@@ -358,7 +365,7 @@ def describe_columns(
     table_type: Annotated[str, Field(description="The table's registered type, e.g. `patrol_events`.")],
     declared: Annotated[list[dict[str, Any]], Field(exclude=True)] = [],  # noqa: B006
     type_options: Annotated[dict[str, list[dict[str, Any]]], Field(exclude=True)] = {},  # noqa: B006
-) -> list[dict[str, Any]]:
+) -> ColumnDescriptions:
     """Describe every column of `df` from built-in roles, declared descriptions, then inference.
 
     A later source wins for a column it describes: the built-in declarations of
