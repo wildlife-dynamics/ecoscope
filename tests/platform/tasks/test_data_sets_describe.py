@@ -979,3 +979,60 @@ def test_events_without_rows_still_gain_the_value_columns():
     assert list(out.columns) == ["event_type", "event_category", "event_type__value", "event_category__value"]
     assert len(out) == 0
     assert set_event_display_names(pd.DataFrame(), TYPE_OPTIONS).empty
+
+
+@pytest.mark.parametrize("task_func", [describe_event_details, get_type_options, describe_columns])
+def test_describe_tasks_declare_a_cache_codec(task_func):
+    from wt_registry import get_registry
+
+    (entry,) = [
+        e
+        for e in get_registry().values()
+        if e.function_name == task_func.__name__ and e.module_path == task_func.__module__
+    ]
+    assert entry.declares_codec, entry.cache_declaration_error
+
+
+def _cache_tree(task_func):
+    from wt_contracts import declared_structure
+    from wt_task.cache import resolve_structure
+
+    tree = resolve_structure(declared_structure(task_func))
+    assert tree is not None
+    return tree
+
+
+def _assert_round_trips(task_func, value):
+    tree = _cache_tree(task_func)
+    back = tree.decode(tree.encode(value))
+    assert back == value
+    assert tree.digest(back) == tree.digest(value)
+
+
+def test_described_event_details_round_trip_through_the_cache(schemas):
+    schemas({"sighting": SIGHTING, "carcass": CARCASS})
+    events = _events([["1", "sighting", "t", {}], ["2", "carcass", "t", {}]])
+    described = describe_event_details(events, client=None)
+    assert described
+    _assert_round_trips(describe_event_details, described)
+    _assert_round_trips(describe_event_details, [])
+
+
+def test_type_options_round_trip_through_the_cache(fake_client):
+    _assert_round_trips(get_type_options, get_type_options(fake_client))
+
+
+def test_described_columns_round_trip_through_the_cache(schemas, fake_client):
+    schemas({"sighting": SIGHTING})
+    events = _events([["1", "sighting", "t", {}]])
+    declared = describe_event_details(events, client=None)
+    columns = describe_columns(
+        events, table_type="patrol_events", declared=declared, type_options=get_type_options(fake_client)
+    )
+    assert columns
+    _assert_round_trips(describe_columns, columns)
+
+
+def test_the_example_returns_of_the_io_describe_tasks_round_trip_through_the_cache():
+    for task_func in (describe_event_details, get_type_options):
+        _assert_round_trips(task_func, _mock_return(task_func))
