@@ -23,6 +23,7 @@ from ecoscope.platform.serde import _get_path
 from ._sources import (
     CategoryValueTable,
     DataSetTable,
+    EventsTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
@@ -311,6 +312,26 @@ def read_subject_nsd_table(
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
     return _read_table(data_set_roots, source, "subject_trajectories")
+
+
+@register()
+def read_events_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[EventsTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field()]:
+    """Read a table of events, its columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `EventsTable`. A patrol events table fills
+    them too, keeping its other columns. Errors name this input `events`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
+    """
+    return _read_table(data_set_roots, source, "events")
 
 
 @register()

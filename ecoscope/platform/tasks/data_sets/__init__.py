@@ -12,6 +12,7 @@ from ._read import (
     read_category_value_table,
     read_data_set_manifest,
     read_data_set_table,
+    read_events_table,
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
@@ -26,6 +27,7 @@ from ._select import select_spatial_features_group
 from ._sources import (
     CategoryValueTable,
     DataSetTable,
+    EventsTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
@@ -42,6 +44,7 @@ from ._steps import apply_processing_steps, processing_step_schemas
 __all__ = [
     "CategoryValueTable",
     "DataSetTable",
+    "EventsTable",
     "PatrolEventsTable",
     "PatrolLegsTable",
     "PatrolTracksTable",
@@ -62,6 +65,7 @@ __all__ = [
     "read_category_value_table",
     "read_data_set_manifest",
     "read_data_set_table",
+    "read_events_table",
     "read_patrol_events_table",
     "read_patrol_legs_table",
     "read_patrol_tracks_table",
