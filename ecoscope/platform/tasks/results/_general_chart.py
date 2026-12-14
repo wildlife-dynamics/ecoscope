@@ -1,19 +1,14 @@
 from typing import Annotated, Literal
 
 import pandas as pd
-from pydantic import BaseModel, Field
+from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
-from ecoscope.platform.annotations import (
-    CacheableModel,
-    DataFrame,
-    JsonSerializableDataFrameModel,
-)
+from ecoscope.platform.annotations import DataFrame, JsonSerializableDataFrameModel
 from ecoscope.platform.tasks.analysis._summary import StatSummaryParam, summarize_column
 from ecoscope.platform.tasks.config.set_chart import (
     _DEFAULT_PALETTE,
-    _FINER_INTERVAL_HINT,
     _one_of,
     _palette_schema,
 )
@@ -55,63 +50,6 @@ _SLICE_LABEL_OPTIONS = (
 )
 
 
-class ChartCompares(BaseModel, CacheableModel):
-    """What each series of a general chart represents."""
-
-    mode: Literal["none", "series", "time"] = "none"
-    unit: Literal["year", "month", "week", "day"] = "year"
-
-
-def _compares_schema(schema: dict) -> None:
-    """Flat allOf/if/then form schema for Compares: the period field is revealed
-    only for mode "time" (see _flat_conditional_mode_schema for the rationale)."""
-    schema.pop("anyOf", None)
-    schema.pop("$ref", None)
-    schema.update(
-        {
-            "type": "object",
-            "title": "",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "title": "Compares",
-                    "default": "none",
-                    "description": (
-                        "What each series represents: a single series (None), one series per value of the "
-                        "Series column, or one series per time period."
-                    ),
-                    "oneOf": [
-                        {"const": "none", "title": "None"},
-                        {"const": "series", "title": "Series"},
-                        {"const": "time", "title": "Time period"},
-                    ],
-                },
-            },
-            "allOf": [
-                {
-                    "if": {"properties": {"mode": {"const": "time"}}},
-                    "then": {
-                        "properties": {
-                            "unit": {
-                                "type": "string",
-                                "title": "Period",
-                                "default": "year",
-                                "description": "One series per period of this size. " + _FINER_INTERVAL_HINT,
-                                "oneOf": [
-                                    {"const": "year", "title": "Years"},
-                                    {"const": "month", "title": "Months"},
-                                    {"const": "week", "title": "Weeks"},
-                                    {"const": "day", "title": "Days"},
-                                ],
-                            },
-                        },
-                    },
-                },
-            ],
-        }
-    )
-
-
 def _statistic_param(statistic: Statistic, dataframe: pd.DataFrame) -> StatSummaryParam:
     if statistic == "count":
         column = "category"
@@ -132,12 +70,12 @@ def draw_general_chart(
     statistic: Annotated[
         Statistic,
         Field(
-            default="sum",
+            default="count",
             title="Statistic",
             description="How the Value column is summarized per x-axis bucket.",
             json_schema_extra=_one_of(*_STATISTIC_OPTIONS),
         ),
-    ] = "sum",
+    ] = "count",
     time_interval: Annotated[
         Literal["none", "hour", "day", "week", "month", "year"],
         Field(
@@ -147,10 +85,6 @@ def draw_general_chart(
             json_schema_extra=_one_of(*_TIME_INTERVAL_OPTIONS),
         ),
     ] = "none",
-    compares: Annotated[
-        ChartCompares | SkipJsonSchema[None],
-        Field(default=None, json_schema_extra=_compares_schema),
-    ] = None,
     barmode: Annotated[
         Literal["stack", "group"],
         Field(default="group", description="How to arrange bar series within each bucket.", exclude=True),
@@ -181,14 +115,14 @@ def draw_general_chart(
 
     The dataframe holds the columns bound to the chart's slots: `category` (the
     x axis: a time, number or category column), and optionally `value` and `series`.
-    Time settings are ignored when the x axis is not a time column.
+    A `series` column splits the chart into one series per value; without one the chart
+    draws a single series. Time settings are ignored when the x axis is not a time column.
 
     Args:
     dataframe (pd.DataFrame): The input dataframe.
     chart_type (str): Draw the series as bars or as lines.
     statistic (str): How the value column is summarized per x-axis bucket.
     time_interval (str): The time bucket for a time x axis; "none" plots the raw values.
-    compares (ChartCompares): One series per value of the series column, or per time period.
     barmode (str): How to arrange bar series within each bucket.
     palette (str | list[str]): A named matplotlib colormap or a list of colors.
     plot_style (PlotStyle): Style arguments applied to every trace.
@@ -198,28 +132,17 @@ def draw_general_chart(
     Returns:
     The generated chart html as a string, or a PlotlyJsonSpec if output_type is "json"
     """
-    if isinstance(compares, dict):
-        compares = ChartCompares.model_validate(compares)
-    mode = compares.mode if compares else "none"
     is_time = pd.api.types.is_datetime64_any_dtype(dataframe["category"])
 
     metric = _statistic_param(statistic, dataframe)
-    series_column = None
-    time_breakdown = None
-    if mode == "series":
-        if "series" not in dataframe.columns:
-            raise ValueError("Series: choose a category column, or set Compares to None.")
-        series_column = "series"
-    elif mode == "time" and is_time:
-        assert compares is not None
-        time_breakdown = compares.unit
+    series_column = "series" if "series" in dataframe.columns else None
 
     if not is_time or time_interval == "none":
         interval = None
     else:
         interval = time_interval
 
-    if series_column is None and time_breakdown is None:
+    if series_column is None:
         # a single series: its name is the statistic, so the legend adds nothing
         layout = layout_style.model_copy() if layout_style else BarLayoutStyle()
         if layout.showlegend is None:
@@ -232,7 +155,6 @@ def draw_general_chart(
         figures=[ChartFigure(metric=metric, chart_type=chart_type)],
         time_interval=interval,
         category=series_column,
-        time_breakdown=time_breakdown,
         barmode=barmode,
         palette=palette,
         plot_style=plot_style,
@@ -249,12 +171,12 @@ def draw_general_pie_chart(
     statistic: Annotated[
         Statistic,
         Field(
-            default="sum",
+            default="count",
             title="Statistic",
             description="How the Value column is summarized per slice.",
             json_schema_extra=_one_of(*_STATISTIC_OPTIONS),
         ),
-    ] = "sum",
+    ] = "count",
     slice_labels: Annotated[
         Literal["value", "percent", "value+percent"],
         Field(

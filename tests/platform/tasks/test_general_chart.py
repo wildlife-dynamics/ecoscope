@@ -7,12 +7,12 @@ from wt_registry.jsonschema import jsonschema_from_task_func
 
 from ecoscope.platform.tasks.results._ecoplot import BarLayoutStyle, PlotlyJsonSpec
 from ecoscope.platform.tasks.results._general_chart import (
-    ChartCompares,
     draw_general_chart,
     draw_general_pie_chart,
 )
 
-CATEGORY_DF = pd.DataFrame({"category": ["a", "b", "a"], "value": [2, 3, 5], "series": ["x", "y", "y"]})
+SERIES_DF = pd.DataFrame({"category": ["a", "b", "a"], "value": [2, 3, 5], "series": ["x", "y", "y"]})
+CATEGORY_DF = SERIES_DF[["category", "value"]]
 TIME_DF = pd.DataFrame(
     {
         "category": pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-13"], utc=True),
@@ -30,7 +30,7 @@ def _pie_values(**kwargs):
 
 
 def test_bar_sums_value_per_category():
-    plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar")
+    plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar", statistic="sum")
 
     assert isinstance(plot, str)
     assert '"x":["a","b"]' in plot
@@ -46,32 +46,31 @@ def test_statistic_picks_the_aggregator_and_names_the_series():
     assert '"name":"Mean"' in plot
 
 
-def test_count_needs_no_value_column():
-    plot = draw_general_chart(
-        dataframe=CATEGORY_DF[["category"]],
-        chart_type="bar",
-        statistic="count",
-    )
+def test_the_statistic_counts_rows_by_default_and_needs_no_value_column():
+    plot = draw_general_chart(dataframe=CATEGORY_DF[["category"]], chart_type="bar")
 
     assert '"x":["a","b"]' in plot
     assert '"y":[2,1]' in plot
+    assert '"name":"Count"' in plot
 
 
 def test_sum_without_a_value_column_names_the_field():
     with pytest.raises(ValueError, match="Value: choose a number column, or set Statistic to Count."):
-        draw_general_chart(dataframe=CATEGORY_DF[["category"]], chart_type="bar")
+        draw_general_chart(dataframe=CATEGORY_DF[["category"]], chart_type="bar", statistic="sum")
 
 
-def test_series_splits_into_one_trace_per_value():
-    plot = draw_general_chart(
-        dataframe=CATEGORY_DF,
-        chart_type="bar",
-        compares=ChartCompares(mode="series"),
-    )
+def test_a_series_column_splits_into_one_trace_per_value():
+    plot = draw_general_chart(dataframe=SERIES_DF, chart_type="bar", statistic="sum")
 
     assert '"name":"x"' in plot
     assert '"name":"y"' in plot
     assert '"showlegend":true' in plot
+
+
+def test_a_series_column_splits_a_count_too():
+    spec = draw_general_chart(dataframe=SERIES_DF[["category", "series"]], chart_type="bar", output_type="json")
+
+    assert [(trace["name"], list(trace["y"])) for trace in spec.model_dump()["data"]] == [("x", [1]), ("y", [1, 1])]
 
 
 def test_series_on_a_category_x_axis_keep_the_axis_in_sorted_order():
@@ -83,73 +82,27 @@ def test_series_on_a_category_x_axis_keep_the_axis_in_sorted_order():
         }
     )
 
-    spec = draw_general_chart(
-        dataframe=df, chart_type="line", compares=ChartCompares(mode="series"), output_type="json"
-    ).model_dump()
+    spec = draw_general_chart(dataframe=df, chart_type="line", statistic="sum", output_type="json").model_dump()
 
     assert [trace["x"] for trace in spec["data"]] == [["2026-02", "2026-03"], ["2026-01", "2026-02"]]
     assert spec["layout"]["xaxis"]["categoryorder"] == "category ascending"
 
 
-def test_compares_can_be_given_as_a_dict():
-    plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar", compares={"mode": "series"})  # type: ignore[arg-type]
-
-    assert '"name":"x"' in plot
-    assert '"name":"y"' in plot
-
-
-def test_series_without_a_series_column_names_the_field():
-    with pytest.raises(ValueError, match="Series: choose a category column, or set Compares to None."):
-        draw_general_chart(
-            dataframe=CATEGORY_DF[["category", "value"]],
-            chart_type="bar",
-            compares=ChartCompares(mode="series"),
-        )
-
-
 def test_a_time_x_axis_is_bucketed_by_the_interval():
-    plot = draw_general_chart(dataframe=TIME_DF, chart_type="line", time_interval="week")
+    plot = draw_general_chart(dataframe=TIME_DF, chart_type="line", statistic="sum", time_interval="week")
 
     assert '"y":[3,4]' in plot
     assert '"type":"scatter"' in plot
 
 
 def test_a_time_x_axis_without_an_interval_keeps_raw_values():
-    plot = draw_general_chart(dataframe=TIME_DF, chart_type="line")
+    plot = draw_general_chart(dataframe=TIME_DF, chart_type="line", statistic="sum")
 
     assert '"y":[1,2,4]' in plot
 
 
-def test_a_time_period_comparison_overlays_the_periods():
-    df = pd.DataFrame(
-        {
-            "category": pd.to_datetime(["2025-01-05", "2026-01-06", "2026-02-13"], utc=True),
-            "value": [1, 2, 4],
-        }
-    )
-
-    plot = draw_general_chart(
-        dataframe=df,
-        chart_type="line",
-        time_interval="month",
-        compares=ChartCompares(mode="time", unit="year"),
-    )
-
-    assert '"name":"2025"' in plot
-    assert '"name":"2026"' in plot
-
-
 def test_time_settings_are_ignored_on_a_category_x_axis():
-    plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar", time_interval="week")
-    assert '"x":["a","b"]' in plot
-    assert '"y":[7,3]' in plot
-
-    plot = draw_general_chart(
-        dataframe=CATEGORY_DF,
-        chart_type="bar",
-        time_interval="week",
-        compares=ChartCompares(mode="time", unit="year"),
-    )
+    plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar", statistic="sum", time_interval="week")
     assert '"x":["a","b"]' in plot
     assert '"y":[7,3]' in plot
 
@@ -157,12 +110,7 @@ def test_time_settings_are_ignored_on_a_category_x_axis():
 def test_time_settings_are_ignored_on_a_number_x_axis():
     df = pd.DataFrame({"category": [1, 2, 1], "value": [2, 3, 5]})
 
-    plot = draw_general_chart(
-        dataframe=df,
-        chart_type="line",
-        time_interval="month",
-        compares=ChartCompares(mode="time", unit="year"),
-    )
+    plot = draw_general_chart(dataframe=df, chart_type="line", statistic="sum", time_interval="month")
 
     assert '"y":[7,3]' in plot
 
@@ -184,9 +132,9 @@ def test_a_single_series_legend_override_keeps_the_other_layout_and_the_callers_
 
 
 def test_rows_without_an_x_value_are_dropped():
-    df = pd.concat([CATEGORY_DF, pd.DataFrame({"category": [None], "value": [100], "series": ["x"]})])
+    df = pd.concat([CATEGORY_DF, pd.DataFrame({"category": [None], "value": [100]})])
 
-    plot = draw_general_chart(dataframe=df, chart_type="bar")
+    plot = draw_general_chart(dataframe=df, chart_type="bar", statistic="sum")
 
     assert '"x":["a","b"]' in plot
     assert '"y":[7,3]' in plot
@@ -198,11 +146,11 @@ def test_json_output_type_returns_a_spec():
     assert isinstance(spec, PlotlyJsonSpec)
 
 
-def test_the_form_lists_statistic_interval_and_compares():
+def test_the_form_lists_statistic_and_interval():
     schema = jsonschema_from_task_func(draw_general_chart)
     props = schema["properties"]
 
-    assert set(props) - {"dataframe"} == {"statistic", "time_interval", "compares"}
+    assert set(props) - {"dataframe"} == {"statistic", "time_interval"}
 
     def options(prop):
         return [(o["const"], o["title"]) for o in prop["oneOf"]]
@@ -217,7 +165,7 @@ def test_the_form_lists_statistic_interval_and_compares():
         ("median", "Median"),
         ("nunique", "Unique count"),
     ]
-    assert props["statistic"]["default"] == "sum"
+    assert props["statistic"]["default"] == "count"
     assert props["time_interval"]["title"] == "Time Interval"
     assert options(props["time_interval"]) == [
         ("none", "None"),
@@ -229,25 +177,13 @@ def test_the_form_lists_statistic_interval_and_compares():
     ]
     assert props["time_interval"]["default"] == "none"
 
-    compares = props["compares"]
-    assert compares["type"] == "object"
-    mode = compares["properties"]["mode"]
-    assert mode["title"] == "Compares"
-    assert mode["default"] == "none"
-    assert options(mode) == [("none", "None"), ("series", "Series"), ("time", "Time period")]
-    unit = compares["allOf"][0]["then"]["properties"]["unit"]
-    assert compares["allOf"][0]["if"] == {"properties": {"mode": {"const": "time"}}}
-    assert unit["title"] == "Period"
-    assert unit["default"] == "year"
-    assert options(unit) == [("year", "Years"), ("month", "Months"), ("week", "Weeks"), ("day", "Days")]
-    assert "must be smaller than the period compared here" in unit["description"]
-
 
 def test_the_pie_form_lists_statistic_slice_labels_and_palette():
     schema = jsonschema_from_task_func(draw_general_pie_chart)
     props = schema["properties"]
 
     assert set(props) - {"dataframe"} == {"statistic", "slice_labels", "palette"}
+    assert props["statistic"]["default"] == "count"
     assert props["slice_labels"]["title"] == "Slice Labels"
     assert [(o["const"], o["title"]) for o in props["slice_labels"]["oneOf"]] == [
         ("value", "Value"),
@@ -261,11 +197,11 @@ def test_the_pie_form_lists_statistic_slice_labels_and_palette():
 
 
 def test_pie_has_one_slice_per_category():
-    plot = draw_general_pie_chart(dataframe=CATEGORY_DF)
+    plot = draw_general_pie_chart(dataframe=CATEGORY_DF, statistic="sum")
 
     assert isinstance(plot, str)
     assert '"labels":["a","b"]' in plot
-    assert _pie_values(dataframe=CATEGORY_DF) == [7, 3]
+    assert _pie_values(dataframe=CATEGORY_DF, statistic="sum") == [7, 3]
     assert '"textinfo":"value+percent"' in plot
     assert '"type":"pie"' in plot
 
@@ -290,31 +226,31 @@ def test_pie_cycles_custom_colors_over_more_slices():
     assert '"colors":["#111111","#222222","#111111","#222222","#111111"]' in plot
 
 
-def test_pie_counts_rows_without_a_value_column():
-    plot = draw_general_pie_chart(dataframe=CATEGORY_DF[["category"]], statistic="count")
+def test_pie_counts_rows_by_default_without_a_value_column():
+    plot = draw_general_pie_chart(dataframe=CATEGORY_DF[["category"]])
 
     assert '"labels":["a","b"]' in plot
-    assert _pie_values(dataframe=CATEGORY_DF[["category"]], statistic="count") == [2, 1]
+    assert _pie_values(dataframe=CATEGORY_DF[["category"]]) == [2, 1]
 
 
 def test_pie_sum_without_a_value_column_names_the_field():
     with pytest.raises(ValueError, match="Value: choose a number column, or set Statistic to Count."):
-        draw_general_pie_chart(dataframe=CATEGORY_DF[["category"]])
+        draw_general_pie_chart(dataframe=CATEGORY_DF[["category"]], statistic="sum")
 
 
 def test_pie_drops_rows_without_a_category():
-    df = pd.concat([CATEGORY_DF, pd.DataFrame({"category": [None], "value": [100], "series": ["x"]})])
+    df = pd.concat([CATEGORY_DF, pd.DataFrame({"category": [None], "value": [100]})])
 
-    plot = draw_general_pie_chart(dataframe=df)
+    plot = draw_general_pie_chart(dataframe=df, statistic="sum")
 
     assert '"labels":["a","b"]' in plot
-    assert _pie_values(dataframe=df) == [7, 3]
+    assert _pie_values(dataframe=df, statistic="sum") == [7, 3]
 
 
 def test_pie_sorts_categories_by_their_text():
     df = pd.DataFrame({"category": ["b", "a", "c", "a"], "value": [1, 2, 3, 4]})
 
-    plot = draw_general_pie_chart(dataframe=df)
+    plot = draw_general_pie_chart(dataframe=df, statistic="sum")
 
     assert '"labels":["a","b","c"]' in plot
-    assert _pie_values(dataframe=df) == [6, 1, 3]
+    assert _pie_values(dataframe=df, statistic="sum") == [6, 1, 3]
