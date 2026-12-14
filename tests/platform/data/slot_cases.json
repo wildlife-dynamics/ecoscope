@@ -873,5 +873,144 @@
       "distance": "km"
     },
     "problems": []
+  },
+  {
+    "name": "several kinds: an explicit pick of any listed kind fits",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "category",
+          "time",
+          "number"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "category"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "x": "n"
+    },
+    "resolved": {
+      "x": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "several kinds: the first kind with a fitting column decides",
+    "slots": [
+      {
+        "slot": "category",
+        "kind": [
+          "category",
+          "time",
+          "number"
+        ]
+      },
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "patrol_type",
+        "kind": "category"
+      },
+      {
+        "name": "count",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "category": "patrol_type",
+      "value": "count"
+    },
+    "problems": []
+  },
+  {
+    "name": "several kinds: several columns of the preferred kind are ambiguous",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "time",
+          "number",
+          "category"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "t1",
+        "kind": "time"
+      },
+      {
+        "name": "t2",
+        "kind": "time"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "x",
+        "code": "slot_ambiguous",
+        "candidates": [
+          "t1",
+          "t2",
+          "n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "several kinds: a column of an unlisted kind is unfit",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "time",
+          "number",
+          "category"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "s",
+        "kind": "text"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "x": "s"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "x",
+        "code": "column_unfit",
+        "candidates": [
+          "n"
+        ]
+      }
+    ]
   }
 ]

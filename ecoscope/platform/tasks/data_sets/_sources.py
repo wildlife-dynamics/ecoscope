@@ -17,7 +17,7 @@ def _transform(transformer: str, **kws: str) -> dict[str, Any]:
 
 def column_slot(
     slot: str,
-    kind: Kind,
+    kind: Kind | list[Kind],
     *,
     role: Role | None = None,
     geometry_type: GeometryType | None = None,
