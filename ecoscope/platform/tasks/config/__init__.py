@@ -87,8 +87,10 @@ from .set_chart import (
     get_style_layout_style,
     get_style_palette,
     get_style_plot_style,
+    set_bar_chart_style,
     set_chart_config,
     set_chart_style,
+    set_line_chart_style,
 )
 
 __all__ = [
@@ -152,9 +154,11 @@ __all__ = [
     "get_track_filetypes",
     "prefix_string_var",
     "relocations_for_points_overlay",
+    "set_bar_chart_style",
     "set_bool_var",
     "set_chart_config",
     "set_chart_style",
+    "set_line_chart_style",
     "set_density_grid_options",
     "set_download_params",
     "set_encounter_rate_map_options",

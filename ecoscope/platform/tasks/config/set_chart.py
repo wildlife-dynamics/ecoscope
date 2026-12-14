@@ -512,6 +512,89 @@ def set_chart_style(
     )
 
 
+def _one_of(*options: tuple[str, str]):
+    """json_schema_extra rendering a Literal as a select with option titles."""
+
+    def extra(schema: dict) -> None:
+        schema.pop("enum", None)
+        schema["oneOf"] = [{"const": const, "title": title} for const, title in options]
+
+    return extra
+
+
+_PALETTE_FIELD = Field(
+    default=_DEFAULT_PALETTE,
+    title="Color Palette",
+    description="Series colors: a named color map, or your own colors (e.g. #123456) cycled in series order.",
+    json_schema_extra=_palette_schema,
+)
+_Y_AXIS_TITLE_FIELD = Field(
+    default="",
+    title="Y-Axis Title",
+    description="Optional label for the value axis. Leave empty for no label.",
+)
+
+
+@register()
+def set_bar_chart_style(
+    barmode: Annotated[
+        Literal["group", "stack"],
+        Field(
+            default="group",
+            title="Bar Mode",
+            description="Grouped shows series side by side; Stacked piles them up (best when all series share a unit).",
+            json_schema_extra=_one_of(("group", "Grouped"), ("stack", "Stacked")),
+        ),
+    ] = "group",
+    show_value_labels: Annotated[bool, Field(default=True, title="Show value labels on each bar")] = True,
+    palette: Annotated[str | Sequence[str], _PALETTE_FIELD] = _DEFAULT_PALETTE,
+    y_axis_title: Annotated[str, _Y_AXIS_TITLE_FIELD] = "",
+) -> ChartStyle:
+    """The styling of a bar chart: bar mode, value labels, colors and the value-axis title."""
+    return ChartStyle(
+        chart_type="bar",
+        barmode=barmode,
+        show_value_labels=show_value_labels,
+        palette=palette,
+        y_axis_title=y_axis_title,
+    )
+
+
+@register()
+def set_line_chart_style(
+    line_shape: Annotated[
+        Literal["linear", "spline"],
+        Field(
+            default="linear",
+            title="Line Shape",
+            description="Straight segments between points, or a smoothed curve.",
+            json_schema_extra=_one_of(("linear", "Straight"), ("spline", "Smooth")),
+        ),
+    ] = "linear",
+    line_dash: Annotated[
+        Literal["solid", "dash", "dot"],
+        Field(
+            default="solid",
+            title="Line Style",
+            description="Draw the lines solid, dashed or dotted.",
+            json_schema_extra=_one_of(("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted")),
+        ),
+    ] = "solid",
+    show_markers: Annotated[bool, Field(default=True, title="Mark each data point on the line")] = True,
+    palette: Annotated[str | Sequence[str], _PALETTE_FIELD] = _DEFAULT_PALETTE,
+    y_axis_title: Annotated[str, _Y_AXIS_TITLE_FIELD] = "",
+) -> ChartStyle:
+    """The styling of a line chart: line shape and style, markers, colors and the value-axis title."""
+    return ChartStyle(
+        chart_type="line",
+        line_shape=line_shape,
+        line_dash=line_dash,
+        show_markers=show_markers,
+        palette=palette,
+        y_axis_title=y_axis_title,
+    )
+
+
 # Below `ChartStyle` rather than beside the other `config` getters: pydantic
 # 2.10-2.11 cannot resolve a string forward reference to it here.
 @register()

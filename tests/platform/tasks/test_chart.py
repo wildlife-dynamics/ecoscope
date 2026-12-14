@@ -28,8 +28,10 @@ from ecoscope.platform.tasks.config.set_chart import (
     get_style_layout_style,
     get_style_palette,
     get_style_plot_style,
+    set_bar_chart_style,
     set_chart_config,
     set_chart_style,
+    set_line_chart_style,
 )
 from ecoscope.platform.tasks.results._chart import ChartFigure, draw_chart
 from ecoscope.platform.tasks.results._ecoplot import (
@@ -828,3 +830,15 @@ def test_encounter_rate_metric_union_carries_leg_presets_in_title_order():
         ("Leg Count", "nunique", "patrol_segment_id"),
         ("Member-days", "sum", "leg_member_days"),
     ]
+
+
+def test_set_bar_chart_style_fixes_the_chart_type():
+    style = set_bar_chart_style(barmode="stack", show_value_labels=False)
+    assert (style.chart_type, style.barmode, style.show_value_labels) == ("bar", "stack", False)
+    assert (style.palette, style.y_axis_title) == ("tab20b", "")
+
+
+def test_set_line_chart_style_fixes_the_chart_type():
+    style = set_line_chart_style(line_shape="spline", line_dash="dot", show_markers=False, y_axis_title="Count")
+    assert (style.chart_type, style.line_shape, style.line_dash, style.show_markers) == ("line", "spline", "dot", False)
+    assert style.y_axis_title == "Count"
