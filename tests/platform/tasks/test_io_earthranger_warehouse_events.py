@@ -209,7 +209,8 @@ _EVENT_TIME_RANGE = TimeRange(
 
 
 @requires_dwh_events
-def test_get_events_via_warehouse_client(caplog):
+@pytest.mark.parametrize("event_types", [[], ["hwc_rep"]], ids=["all_types", "filtered"])
+def test_get_events_via_warehouse_client(caplog, event_types):
     """Warehouse branch: rename event_type_value/event_category_value/event_time,
     tz-aware time, geometry preserved, events with no type dropped, and the frame
     satisfies the strict schema."""
@@ -224,11 +225,11 @@ def test_get_events_via_warehouse_client(caplog):
     result = get_events(
         client=mock_legacy_client,
         time_range=_EVENT_TIME_RANGE,
-        event_types=["hwc_rep"],
+        event_types=event_types,
         raise_on_empty=False,
     )
 
-    assert "Dropping 1 event(s) with no event type: ['e1']" in caplog.text
+    assert "Dropping 1 event(s) with no event type" in caplog.text
     mock_warehouse_client.get_events.assert_called_once()
     mock_legacy_client.api.get_events.assert_not_called()
     assert isinstance(result, gpd.GeoDataFrame)
@@ -734,7 +735,13 @@ def test_get_patrols_via_warehouse_client_empty():
 
 
 @requires_dwh_events
-def test_get_patrol_events_via_warehouse_client(caplog):
+@pytest.mark.parametrize(
+    "event_types, dropped",
+    # A type filter excludes the untyped event before the drop.
+    [([], True), (["hwc_rep"], False)],
+    ids=["all_types", "filtered"],
+)
+def test_get_patrol_events_via_warehouse_client(caplog, event_types, dropped):
     """Warehouse get_patrol_events derives events from get_patrols + unpack (does not
     call the warehouse get_patrol_events, honoring the no-DAG-change constraint), and
     drops events with no type."""
@@ -749,7 +756,7 @@ def test_get_patrol_events_via_warehouse_client(caplog):
         client=mock_legacy_client,
         time_range=_EVENT_TIME_RANGE,
         patrol_types=["ecoscope_patrol"],
-        event_types=[],
+        event_types=event_types,
         status=None,
         raise_on_empty=False,
     )
@@ -760,7 +767,7 @@ def test_get_patrol_events_via_warehouse_client(caplog):
     assert "event_type" in result.columns
     assert "geometry" in result.columns
     assert result["event_type"].tolist() == ["hwc_rep"]
-    assert "Dropping 1 event(s) with no event type: ['ev1']" in caplog.text
+    assert ("Dropping 1 event(s) with no event type" in caplog.text) is dropped
     _assert_valid_events_gdf(result)
 
 

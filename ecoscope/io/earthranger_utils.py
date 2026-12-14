@@ -184,7 +184,7 @@ def geometry_from_event_geojson(
 
 
 def drop_untyped_events(events_df: pd.DataFrame) -> pd.DataFrame:
-    """Drop events with no event type, logging their ids.
+    """Drop events with no event type, logging how many.
 
     The warehouse leaves event_type null when an event's type didn't resolve at
     ingestion; one such row would otherwise fail event schema validation for the
@@ -192,11 +192,7 @@ def drop_untyped_events(events_df: pd.DataFrame) -> pd.DataFrame:
     """
     untyped = events_df["event_type"].isna()
     if untyped.any():
-        logger.warning(
-            "Dropping %d event(s) with no event type: %s",
-            untyped.sum(),
-            events_df.loc[untyped, "id"].tolist(),
-        )
+        logger.warning("Dropping %d event(s) with no event type", untyped.sum())
         events_df = events_df[~untyped]
     return events_df
 
