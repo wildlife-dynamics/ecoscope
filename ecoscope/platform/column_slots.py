@@ -14,6 +14,8 @@ class ColumnSlot(BaseModel):
     # A slot that reads a measurement in one unit; a column in another unit does not fit.
     unit: Unit | None = None
     optional: bool = False
+    # A slot only the user fills: it takes no default and no only-fitting column.
+    choice_only: bool = False
     default: str | None = None
     label: str | None = None
 
@@ -30,6 +32,12 @@ class ColumnSlot(BaseModel):
         if isinstance(value, list) and (len(value) < 2 or len(set(value)) != len(value)):
             raise ValueError("a list of kinds needs at least two distinct kinds")
         return value
+
+    @model_validator(mode="after")
+    def _choice_only_is_optional(self) -> "ColumnSlot":
+        if self.choice_only and (not self.optional or self.default is not None):
+            raise ValueError(f"slot {self.slot!r}: a choice_only slot is optional and has no default")
+        return self
 
     @model_validator(mode="after")
     def _fill_label(self) -> "ColumnSlot":
@@ -59,10 +67,11 @@ def resolve_slots(
     """Bind each slot to a column, and report the slots that cannot be bound.
 
     Explicit choices are claimed first, in slot order. Each other slot then takes, in
-    slot order, its default if it fits, else the only column that fits. When a slot
-    takes several kinds and several columns fit, the first kind in its list that has a
-    fitting column decides, and that kind's only column is taken. A column is bound to
-    one slot at most. Resolved slots and problems are listed in slot order.
+    slot order, its default if it fits, else the only column that fits; a `choice_only`
+    slot takes neither and stays unbound. When a slot takes several kinds and several
+    columns fit, the first kind in its list that has a fitting column decides, and that
+    kind's only column is taken. A column is bound to one slot at most. Resolved slots
+    and problems are listed in slot order.
     """
     by_name = {column.name: column for column in columns}
     outcome: dict[str, str | SlotProblem] = {}
@@ -84,7 +93,7 @@ def resolve_slots(
             outcome[slot.slot] = picked
             used.add(picked)
     for slot in slots:
-        if slot.slot in outcome:
+        if slot.slot in outcome or slot.choice_only:
             continue
         fitting = candidates(slot)
         taken = None

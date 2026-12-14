@@ -24,6 +24,7 @@ def column_slot(
     unit: Unit | None = None,
     default: str | None = None,
     optional: bool = False,
+    choice_only: bool = False,
     label: str | None = None,
 ) -> Any:
     """The field of a columns model that holds the column chosen for one slot.
@@ -39,6 +40,7 @@ def column_slot(
         unit=unit,
         default=default,
         optional=optional,
+        choice_only=choice_only,
         label=label,
     )
     return Field(
@@ -244,6 +246,19 @@ class SpatialFeatureGroupsColumns(SlotColumns):
 
 class SpatialFeatureGroupsTable(DataSetTable):
     columns: SpatialFeatureGroupsColumns = Field(default_factory=SpatialFeatureGroupsColumns, title="Columns")
+
+
+class MapLayerColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
+    color_by: str | SkipJsonSchema[None] = column_slot(
+        "color_by", "category", optional=True, choice_only=True, label="Colour by"
+    )
+
+
+class MapLayerTable(DataSetTable):
+    """A table with a geometry column of any type, drawn as one layer of a map."""
+
+    columns: MapLayerColumns = Field(default_factory=MapLayerColumns, title="Columns")
 
 
 def slots_of(model: type[DataSetTable]) -> list[ColumnSlot]:

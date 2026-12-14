@@ -36,3 +36,9 @@ def test_a_slot_takes_a_list_of_kinds():
 def test_a_list_of_kinds_needs_two_distinct_kinds(kinds):
     with pytest.raises(ValidationError):
         ColumnSlot(slot="x", kind=kinds)
+
+
+@pytest.mark.parametrize("extra", [{}, {"optional": True, "default": "kind"}])
+def test_a_choice_only_slot_is_optional_and_has_no_default(extra):
+    with pytest.raises(ValidationError):
+        ColumnSlot(slot="color_by", kind="category", choice_only=True, **extra)

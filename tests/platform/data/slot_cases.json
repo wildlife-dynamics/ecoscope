@@ -1050,5 +1050,72 @@
       "value": "count"
     },
     "problems": []
+  },
+  {
+    "name": "a choice_only slot is not filled by the only fitting column",
+    "slots": [
+      {
+        "slot": "geometry",
+        "kind": "geometry",
+        "default": "geometry"
+      },
+      {
+        "slot": "color_by",
+        "kind": "category",
+        "optional": true,
+        "choice_only": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "kind",
+        "kind": "category"
+      },
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "point"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "geometry": "geometry"
+    },
+    "problems": []
+  },
+  {
+    "name": "a choice_only slot takes the column chosen for it",
+    "slots": [
+      {
+        "slot": "geometry",
+        "kind": "geometry",
+        "default": "geometry"
+      },
+      {
+        "slot": "color_by",
+        "kind": "category",
+        "optional": true,
+        "choice_only": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "kind",
+        "kind": "category"
+      },
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "point"
+      }
+    ],
+    "chosen": {
+      "color_by": "kind"
+    },
+    "resolved": {
+      "geometry": "geometry",
+      "color_by": "kind"
+    },
+    "problems": []
   }
 ]
