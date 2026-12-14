@@ -10,7 +10,7 @@ from ecoscope.platform.data_sets import (
 )
 
 
-def test_registry_has_the_five_initial_table_types_and_the_generic_one():
+def test_registry_has_the_initial_table_types_and_the_generic_one():
     assert set(TABLE_TYPES) == {
         "table",
         "patrol_tracks",
@@ -18,11 +18,20 @@ def test_registry_has_the_five_initial_table_types_and_the_generic_one():
         "patrol_legs",
         "spatial_feature_groups",
         "events",
+        "subject_relocations",
+        "subject_trajectories",
     }
     assert all(t.schema_version == "1" for t in TABLE_TYPES.values())
     assert TABLE_TYPES["patrol_legs"].spatial is False
     assert TABLE_TYPES["patrol_tracks"].spatial is True
     assert len(TABLE_TYPES["table"].schema) == 0
+
+
+def test_subject_table_types_are_spatial_and_require_their_subtype():
+    for name in ("subject_relocations", "subject_trajectories"):
+        assert TABLE_TYPES[name].spatial is True
+        assert "subject_subtype" in TABLE_TYPES[name].schema.names
+        assert "groupby_col" in TABLE_TYPES[name].schema.names
 
 
 def test_generic_table_type_accepts_any_table(spatial_feature_groups_table):

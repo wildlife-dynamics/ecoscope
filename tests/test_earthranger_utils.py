@@ -354,7 +354,8 @@ def test_patrol_segments_excludes_pauses_and_computes_durations(three_leg_df):
     legs = patrol_segments_from_patrols_df(three_leg_df)
     assert legs["patrol_segment_id"].tolist() == ["seg1", "seg3"]
     assert legs["leg_active_seconds"].tolist() == [4 * 3600.0, 3 * 3600.0]
-    assert legs["leg_member_days"].tolist() == [3.0, 3.0]
+    # same 3 members, same day on both legs: 3 member-days for the patrol, split over its legs
+    assert legs["leg_member_days"].tolist() == [1.5, 1.5]
     assert legs["patrol_elapsed_seconds"].tolist()[0] == 8 * 3600.0
     assert pd.isna(legs["patrol_elapsed_seconds"].iloc[1])
     assert legs["patrol_type"].iloc[0] == "foot"
@@ -459,3 +460,46 @@ def test_patrol_segments_details_are_json_strings_and_parquet_safe(tmp_path):
     legs[["patrol_serial_number", "patrol_segment_details", "patrol_type_details"]].to_parquet(
         tmp_path / "legs.parquet"
     )
+
+
+def test_patrol_segments_member_days_count_each_member_once_per_day_across_legs():
+    # one patrol, one day, five legs, two members: 2 member-days, not 10
+    legs = [
+        _leg(f"seg{i}", f"2026-01-05T0{i}:00:00Z", f"2026-01-05T0{i}:30:00Z", members=["a", "b"]) for i in range(1, 6)
+    ]
+    out = patrol_segments_from_patrols_df(_legs_df(legs))
+    assert out["leg_member_days"].sum() == pytest.approx(2.0)
+
+
+def test_patrol_segments_member_days_count_distinct_days_and_members():
+    # day 1: a+b on two legs; day 2: a alone. Distinct (member, day) pairs: (a,1) (b,1) (a,2)
+    df = _legs_df(
+        [
+            _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T10:00:00Z", members=["a", "b"]),
+            _leg("seg2", "2026-01-05T11:00:00Z", "2026-01-05T12:00:00Z", members=["a", "b"]),
+            _leg("seg3", "2026-01-06T08:00:00Z", "2026-01-06T10:00:00Z", members=["a"]),
+        ]
+    )
+    out = patrol_segments_from_patrols_df(df)
+    assert out["leg_member_days"].tolist() == pytest.approx([1.0, 1.0, 1.0])
+
+
+def test_patrol_segments_member_days_are_counted_per_patrol():
+    leg = _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T10:00:00Z", members=["a"])
+    df = pd.DataFrame(
+        [
+            {"id": "p1", "serial_number": 1, "patrol_segments": [leg]},
+            {"id": "p2", "serial_number": 2, "patrol_segments": [{**leg, "id": "seg2"}]},
+        ]
+    )
+    assert patrol_segments_from_patrols_df(df)["leg_member_days"].tolist() == [1.0, 1.0]
+
+
+def test_patrol_segments_member_days_identify_members_by_id():
+    df = _legs_df(
+        [
+            _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T09:00:00Z", members=[{"id": "a", "name": "Asha"}]),
+            _leg("seg2", "2026-01-05T10:00:00Z", "2026-01-05T11:00:00Z", members=[{"id": "a", "name": "Asha"}]),
+        ]
+    )
+    assert patrol_segments_from_patrols_df(df)["leg_member_days"].sum() == pytest.approx(1.0)

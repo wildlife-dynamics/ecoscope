@@ -255,6 +255,16 @@ class EarthRangerIO(ERClient):
 
         return df
 
+    def get_subject_subtypes(self) -> pd.DataFrame:
+        """
+        Returns
+        -------
+        subject_subtypes : pd.DataFrame
+            One row per subject subtype the site defines, with its key (`value`), its display
+            name (`display`) and its `subject_type`.
+        """
+        return pd.DataFrame(self._get("subjectsubtypes/"))
+
     def get_subjectsources(
         self, subjects: str | None = None, sources: str | None = None, sub_page_size: int | None = None, **addl_kwargs
     ) -> pd.DataFrame:

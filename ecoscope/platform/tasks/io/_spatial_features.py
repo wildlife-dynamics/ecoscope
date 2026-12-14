@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated, Literal, cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
@@ -15,6 +15,7 @@ from ecoscope.platform.schemas import EmptyDataFrame, RegionsGDF
 from ecoscope.platform.tasks.io._earthranger import (
     get_spatial_features_group,
 )
+from ecoscope.platform.tasks.io._set_connection import DataSourceField, EarthRangerConnection
 from ecoscope.platform.tasks.transformation._crs import convert_crs
 
 GEOPARQUET_EXTENSIONS = (".parquet", ".geoparquet")
@@ -89,14 +90,20 @@ class RemoteFileSpatialFeatures(BaseModel):
 class EarthRangerSpatialFeatures(BaseModel):
     model_config = ConfigDict(json_schema_extra={"title": "EarthRanger"})
     source: Annotated[Literal["earthranger"], Field(exclude=True)] = "earthranger"
+    # A connection, like set_er_connection's, so the app offers the configured EarthRanger
+    # sources as a dropdown. A bare connection name is still accepted.
     data_source: Annotated[
-        str,
-        Field(
-            title="Data Source",
-            description="Select one of your configured EarthRanger data sources.",
-        ),
+        EarthRangerConnection,
+        BeforeValidator(lambda v: EarthRangerConnection(name=v) if isinstance(v, str) else v),
+        DataSourceField,
     ]
-    spatial_features_group_name: Annotated[str, Field(description="Name of the spatial features group in EarthRanger")]
+    # A workflow turns this into a dropdown of the site's groups with an rjsf override:
+    # an EarthRangerEnumResolver `ecoscope:transform` of type spatial_feature_group whose
+    # depends_on is this data_source's dotted path in that workflow's form.
+    spatial_features_group_name: Annotated[
+        str,
+        Field(title="Spatial Feature Group", description="The EarthRanger spatial feature group to use."),
+    ]
 
 
 SpatialFeaturesConfig = LocalFileSpatialFeatures | RemoteFileSpatialFeatures | EarthRangerSpatialFeatures
@@ -189,7 +196,7 @@ def load_spatial_features_group(
     """
 
     if isinstance(config, EarthRangerSpatialFeatures):
-        client = EarthRangerSourceConnection.client_from_named_connection(config.data_source)
+        client = EarthRangerSourceConnection.client_from_named_connection(config.data_source.name)
         regions_gdf = get_spatial_features_group(
             client=client,
             spatial_features_group_name=config.spatial_features_group_name,

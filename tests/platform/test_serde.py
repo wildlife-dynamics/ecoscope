@@ -247,3 +247,60 @@ def test_persist_stream_cloud_failure_uploads_nothing(monkeypatch) -> None:
     with pytest.raises(ValueError, match="Failed to write text"):
         _persist_stream("gs://bucket/dir", "x.csv", boom, binary=False)
     assert fake.uploads == []
+
+
+@pytest.fixture
+def gs_default_auth(monkeypatch):
+    """Stub `google.auth.default`, counting calls; an exception in `outcomes` is raised in turn."""
+    import google.auth
+    from google.auth.credentials import AnonymousCredentials
+
+    calls = []
+    outcomes: list[Exception] = []
+
+    def default(*args, **kwargs):
+        calls.append(1)
+        if outcomes:
+            raise outcomes.pop(0)
+        return AnonymousCredentials(), "test-project"
+
+    monkeypatch.setattr(google.auth, "default", default)
+    serde._gs_client.cache_clear()
+    yield calls, outcomes
+    serde._gs_client.cache_clear()
+
+
+def test_get_path_gs_reuses_one_client(gs_default_auth) -> None:
+    calls, _ = gs_default_auth
+
+    first, _ = _get_path("gs://bucket/a", "x.json")
+    second, _ = _get_path("gs://bucket/b", "y.json")
+
+    from cloudpathlib.gs.gsclient import GSClient
+
+    assert first.client is second.client is GSClient.get_default_client()
+    assert calls == [1]
+
+
+def test_get_path_gs_credentials_error_raises(gs_default_auth) -> None:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    _, outcomes = gs_default_auth
+    outcomes.append(DefaultCredentialsError("no metadata server"))
+
+    with pytest.raises(DefaultCredentialsError, match="no metadata server"):
+        _get_path("gs://bucket/a", "x.json")
+
+
+def test_get_path_gs_retries_after_failed_lookup(gs_default_auth) -> None:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    calls, outcomes = gs_default_auth
+    outcomes.append(DefaultCredentialsError("no metadata server"))
+
+    with pytest.raises(DefaultCredentialsError):
+        _get_path("gs://bucket/a", "x.json")
+    write_path, _ = _get_path("gs://bucket/a", "x.json")
+
+    assert write_path.client is serde._gs_client()
+    assert calls == [1, 1]

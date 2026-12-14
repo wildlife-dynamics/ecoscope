@@ -256,9 +256,11 @@ def patrol_segments_from_patrols_df(
     ``[since, until]``. An open leg (no end time) ends at ``open_leg_end``, falling
     back to ``until``, and is skipped when neither is given. Legs left empty by
     clipping are dropped. ``patrol_elapsed_seconds`` (earliest start to latest end per
-    patrol) is set on each patrol's earliest leg only. ``leg_member_days`` is the
-    member count times the number of calendar days the leg touches in ``tz`` (UTC when
-    not given), and NaN when the leg has no ``members`` key. ``patrol_serial_number``
+    patrol) is set on each patrol's earliest leg only. ``leg_member_days`` counts
+    each member once per calendar day in ``tz`` (UTC when not given) per patrol: a
+    patrol's distinct (member, day) pairs, split equally over the legs that hold each
+    pair, so a patrol split into several legs on one day isn't counted once per leg. It
+    is NaN when the leg has no ``members`` key. ``patrol_serial_number``
     is a string, matching the track frame's group key. ``patrol_segment_details`` and
     ``patrol_type_details`` are JSON strings so the frame can be written to parquet.
     An empty result still carries the base leg columns (``LEG_COLUMNS``).
@@ -290,10 +292,10 @@ def patrol_segments_from_patrols_df(
 
             if "members" in segment:
                 day_start, day_end = (start, end) if tz is None else (start.tz_convert(tz), end.tz_convert(tz))
-                n_days = ((day_end - pd.Timedelta(1, unit="ns")).normalize() - day_start.normalize()).days + 1
-                member_days = float(len(segment["members"] or []) * n_days)
+                days = pd.date_range(day_start.normalize(), (day_end - pd.Timedelta(1, unit="ns")).normalize())
+                member_day_pairs = {(_member_key(m), d.date()) for m in segment["members"] or [] for d in days}
             else:
-                member_days = float("nan")
+                member_day_pairs = None
 
             serial_number = row.get("serial_number")
             leg = {
@@ -305,7 +307,7 @@ def patrol_segments_from_patrols_df(
                 "segment_start": start,
                 "segment_end": end,
                 "leg_active_seconds": (end - start).total_seconds(),
-                "leg_member_days": member_days,
+                "leg_member_days": member_day_pairs,
             }
             for key, col in _OPTIONAL_LEG_COLUMNS.items():
                 if key in segment:
@@ -321,6 +323,7 @@ def patrol_segments_from_patrols_df(
         return pd.DataFrame(columns=LEG_COLUMNS)
 
     legs = pd.DataFrame(rows)
+    legs["leg_member_days"] = _spread_member_days(legs)
 
     elapsed = legs.groupby("patrol_id")["segment_end"].transform("max") - legs.groupby("patrol_id")[
         "segment_start"
@@ -329,6 +332,36 @@ def patrol_segments_from_patrols_df(
     is_earliest = legs.index == legs.groupby("patrol_id")["segment_start"].transform("idxmin")
     legs.loc[~is_earliest, "patrol_elapsed_seconds"] = float("nan")
     return legs
+
+
+def _member_key(member) -> object:
+    """A member's identity: its id (or name) when served as a dict, else the value itself."""
+    if isinstance(member, dict):
+        return member.get("id") or member.get("name")
+    return member
+
+
+def _spread_member_days(legs: pd.DataFrame) -> pd.Series:
+    """Member-days per leg from each leg's (member, local day) pairs.
+
+    A patrol's member-days are its distinct (member, day) pairs, so a member on several
+    legs of one patrol on the same day counts once. Each pair is split equally over the
+    legs of that patrol that hold it, so the legs add up to the patrol's total.
+    shortcut: a member's exploded share is the leg's value over its member count, exact
+    when a patrol's legs on a day have the same members; per-member pairs would be needed
+    to make it exact when they don't.
+    """
+    holders: dict = {}
+    for patrol_id, pairs in zip(legs["patrol_id"], legs["leg_member_days"]):
+        for pair in pairs or ():
+            holders[(patrol_id, pair)] = holders.get((patrol_id, pair), 0) + 1
+    return pd.Series(
+        [
+            float("nan") if pairs is None else float(sum(1 / holders[(patrol_id, pair)] for pair in pairs))
+            for patrol_id, pairs in zip(legs["patrol_id"], legs["leg_member_days"])
+        ],
+        index=legs.index,
+    )
 
 
 def _reduce_warehouse_segment_refs(segment: dict) -> None:
