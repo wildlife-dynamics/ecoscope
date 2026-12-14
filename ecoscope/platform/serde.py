@@ -1,8 +1,12 @@
+import functools
 import mimetypes
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlparse
+
+if TYPE_CHECKING:
+    from cloudpathlib.gs.gsclient import GSClient
 
 
 def _gs_url_to_https_url(gs_url: str):
@@ -16,6 +20,31 @@ def _gs_url_to_https_url(gs_url: str):
 def _my_content_type(path: str) -> tuple[str | None, str | None]:
     # xref https://cloudpathlib.drivendata.org/stable/other_client_settings/
     return mimetypes.guess_type(path)
+
+
+@functools.cache
+def _gs_client() -> "GSClient":
+    """Make cloudpathlib's default GCS client one built once from Application Default Credentials.
+
+    Explicit credentials stop cloudpathlib silently falling back to an anonymous client when the
+    lookup fails: `DefaultCredentialsError` raises instead, and isn't cached, so the next call
+    looks up again.
+    """
+    import google.auth
+    from cloudpathlib.gs.gsclient import GSClient
+
+    credentials, project = google.auth.default()
+    client = GSClient(
+        credentials=credentials,
+        project=project,
+        content_type_method=_my_content_type,
+    )
+    client.set_as_default_client()
+    return client
+
+
+# A forked child builds its own client rather than share the parent's HTTP session.
+os.register_at_fork(after_in_child=_gs_client.cache_clear)
 
 
 def _get_path(root_path: str, filename: str):
@@ -52,12 +81,9 @@ def _get_path(root_path: str, filename: str):
             read_path = write_path.absolute().as_posix()
 
         case "gs":
-            from cloudpathlib.gs.gsclient import GSClient
             from cloudpathlib.gs.gspath import GSPath
 
-            client = GSClient(content_type_method=_my_content_type)
-            client.set_as_default_client()
-
+            _gs_client()
             write_path = GSPath(root_path) / filename
             read_path = _gs_url_to_https_url(write_path.as_uri())
         case _:
