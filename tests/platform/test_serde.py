@@ -144,3 +144,57 @@ def test_persist_bytes_always_overwrites(tmp_path) -> None:
 
     with open(dst, "rb") as f:
         assert f.read() == b"second"
+
+
+@pytest.fixture
+def gs_default_auth(monkeypatch):
+    """Stub `google.auth.default`, counting calls; an exception in `outcomes` is raised in turn."""
+    import google.auth
+    from google.auth.credentials import AnonymousCredentials
+
+    calls = []
+    outcomes: list[Exception] = []
+
+    def default(*args, **kwargs):
+        calls.append(1)
+        if outcomes:
+            raise outcomes.pop(0)
+        return AnonymousCredentials(), "test-project"
+
+    monkeypatch.setattr(google.auth, "default", default)
+    monkeypatch.setattr(serde, "_GS_CLIENT", None)
+    return calls, outcomes
+
+
+def test_get_path_gs_reuses_one_client(gs_default_auth) -> None:
+    calls, _ = gs_default_auth
+
+    first, _ = _get_path("gs://bucket/a", "x.json")
+    second, _ = _get_path("gs://bucket/b", "y.json")
+
+    assert first.client is second.client
+    assert calls == [1]
+
+
+def test_get_path_gs_credentials_error_raises(gs_default_auth) -> None:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    _, outcomes = gs_default_auth
+    outcomes.append(DefaultCredentialsError("no metadata server"))
+
+    with pytest.raises(DefaultCredentialsError, match="no metadata server"):
+        _get_path("gs://bucket/a", "x.json")
+
+
+def test_get_path_gs_retries_after_failed_lookup(gs_default_auth) -> None:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    calls, outcomes = gs_default_auth
+    outcomes.append(DefaultCredentialsError("no metadata server"))
+
+    with pytest.raises(DefaultCredentialsError):
+        _get_path("gs://bucket/a", "x.json")
+    write_path, _ = _get_path("gs://bucket/a", "x.json")
+
+    assert write_path.client is serde._GS_CLIENT[1]
+    assert calls == [1, 1]
