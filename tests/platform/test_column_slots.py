@@ -26,3 +26,9 @@ def test_label_defaults_from_the_slot_name():
 def test_slot_name_must_be_a_plain_identifier():
     with pytest.raises(ValidationError):
         ColumnSlot(slot="Bad Name", kind="number")
+
+
+@pytest.mark.parametrize("extra", [{}, {"optional": True, "default": "kind"}])
+def test_a_choice_only_slot_is_optional_and_has_no_default(extra):
+    with pytest.raises(ValidationError):
+        ColumnSlot(slot="color_by", kind="category", choice_only=True, **extra)

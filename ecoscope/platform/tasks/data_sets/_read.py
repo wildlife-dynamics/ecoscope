@@ -88,7 +88,10 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
     return df
 
 
-def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
+def _resolve_table(
+    data_set_roots: str, source: DataSetTable, name: str
+) -> tuple[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, dict[str, str]]:
+    """The table `source` names, its columns as they are, and the column bound to each slot of the input."""
     try:
         roots = json.loads(data_set_roots)
     except json.JSONDecodeError:
@@ -116,11 +119,11 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyData
         validate_table(table, entry.table_type, entry.schema_version)
     except DataSetSchemaError as e:
         raise DataSetSchemaError(f"{name}: {e}") from e
-    frame = table_to_frame(table, GENERIC_TABLE_TYPE)
+    frame = cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, table_to_frame(table, GENERIC_TABLE_TYPE))
 
     column_slots = slots_of(type(source))
     if not column_slots:
-        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, frame)
+        return frame, {}
     chosen = {slot: column for slot, column in source.model_dump()["columns"].items() if column}
     declared = entry.columns or describe_frame(frame, BUILTIN_COLUMNS.get(entry.table_type, []))
     resolved, problems = resolve_slots(column_slots, declared, chosen)
@@ -138,6 +141,11 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyData
         raise DataSetSchemaError(
             f"{name}: table {table_id} of {manifest.data_set} lacks {', '.join(absent)}, which its manifest lists"
         )
+    return frame, resolved
+
+
+def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
+    frame, resolved = _resolve_table(data_set_roots, source, name)
     return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _rename_to_slots(frame, resolved))
 
 

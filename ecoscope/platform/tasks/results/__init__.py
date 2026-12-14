@@ -17,6 +17,7 @@ from ._ecoplot import (
     draw_pie_chart,
     draw_time_series_bar_chart,
 )
+from ._map_layers import MapLayer, create_map_layers
 from ._map_utils import persist_geoarrow_for_pydeck, set_base_maps, set_layer_opacity
 from ._output_files import OutputFiles, gather_output_files
 from ._pydeck import (
@@ -53,6 +54,8 @@ from ._widget_tasks import (
 )
 
 __all__ = [
+    "MapLayer",
+    "create_map_layers",
     "DashboardJson",
     "gather_dashboard",
     "create_point_layer",
