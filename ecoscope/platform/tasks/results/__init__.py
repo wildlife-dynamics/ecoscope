@@ -55,8 +55,6 @@ from ._widget_tasks import (
 )
 
 __all__ = [
-    "MapLayer",
-    "create_map_layers",
     "DashboardJson",
     "gather_dashboard",
     "create_point_layer",
@@ -78,9 +76,11 @@ __all__ = [
     "draw_incident_storyboard",
     "draw_time_series_bar_chart",
     "draw_chart",
+    "ChartFigure",
     "draw_general_chart",
     "draw_general_pie_chart",
-    "ChartFigure",
+    "MapLayer",
+    "create_map_layers",
     "OutputFiles",
     "gather_output_files",
     "draw_table",

@@ -111,7 +111,8 @@ def draw_general_chart(
     ] = None,
 ) -> Annotated[str | PlotlyJsonSpec, Field()]:
     """
-    Generates a bar or line chart of one statistic of the dataframe's value column.
+    Generates a bar or line chart that counts rows per x-axis bucket, or charts a chosen
+    statistic of the dataframe's value column.
 
     The dataframe holds the columns bound to the chart's slots: `category` (the
     x axis: a time, number or category column), and optionally `value` and `series`.
@@ -127,6 +128,7 @@ def draw_general_chart(
     palette (str | list[str]): A named matplotlib colormap or a list of colors.
     plot_style (PlotStyle): Style arguments applied to every trace.
     layout_style (BarLayoutStyle): Additional kwargs passed to plotly.go.Figure(layout).
+    output_type (str): Whether to return rendered HTML or a Plotly figure JSON spec.
     widget_id (str): The id of the dashboard widget that this chart belongs to.
 
     Returns:
@@ -205,7 +207,8 @@ def draw_general_pie_chart(
     ] = None,
 ) -> Annotated[str | PlotlyJsonSpec, Field()]:
     """
-    Generates a pie chart with one slice per category, holding one statistic of the value column.
+    Generates a pie chart with one slice per category, holding its row count or a chosen
+    statistic of the value column.
 
     The dataframe holds the columns bound to the chart's slots: `category` and
     optionally `value`. Rows without a category are dropped.
@@ -215,6 +218,7 @@ def draw_general_pie_chart(
     statistic (str): How the value column is summarized per slice.
     slice_labels (str): Whether slices show their value, their percentage, or both.
     palette (str | list[str]): A named matplotlib colormap or a list of colors.
+    output_type (str): Whether to return rendered HTML or a Plotly figure JSON spec.
     widget_id (str): The id of the dashboard widget that this chart belongs to.
 
     Returns:

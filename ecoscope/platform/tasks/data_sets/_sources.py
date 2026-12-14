@@ -282,7 +282,12 @@ class SpatialFeatureGroupsTable(DataSetTable):
 class MapLayerColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     color_by: str | SkipJsonSchema[None] = column_slot(
-        "color_by", "category", optional=True, choice_only=True, label="Colour by"
+        "color_by",
+        "category",
+        optional=True,
+        choice_only=True,
+        label="Colour by",
+        description="Optional. A category column that colours the layer by its values.",
     )
 
 

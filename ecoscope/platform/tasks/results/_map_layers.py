@@ -120,6 +120,7 @@ def create_map_layers(
     category column to colour by. A layer's data is written to `root_path` as GeoArrow
     parquet with its colours. Rows without a geometry are left out, and a layer with no
     row left is not drawn. Errors name a layer `layers[i]`, counting from 1.
+    A table without a CRS is taken to be in EPSG:4326.
 
     The layers that have one colour share a legend, "Layers"; a layer coloured by a
     column has its own, titled by the layer's name.

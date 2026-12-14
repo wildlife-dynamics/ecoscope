@@ -208,6 +208,7 @@ def read_category_value_table(
     return _read_table(data_set_roots, source, "table")
 
 
+# The three chart reads are alike; each exists because its source type gives the output its own form.
 @register()
 def read_bar_chart_table(
     data_set_roots: DataSetRoots,
