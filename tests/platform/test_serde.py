@@ -162,8 +162,9 @@ def gs_default_auth(monkeypatch):
         return AnonymousCredentials(), "test-project"
 
     monkeypatch.setattr(google.auth, "default", default)
-    monkeypatch.setattr(serde, "_GS_CLIENT", None)
-    return calls, outcomes
+    serde._gs_client.cache_clear()
+    yield calls, outcomes
+    serde._gs_client.cache_clear()
 
 
 def test_get_path_gs_reuses_one_client(gs_default_auth) -> None:
@@ -172,7 +173,9 @@ def test_get_path_gs_reuses_one_client(gs_default_auth) -> None:
     first, _ = _get_path("gs://bucket/a", "x.json")
     second, _ = _get_path("gs://bucket/b", "y.json")
 
-    assert first.client is second.client
+    from cloudpathlib.gs.gsclient import GSClient
+
+    assert first.client is second.client is GSClient.get_default_client()
     assert calls == [1]
 
 
@@ -196,5 +199,5 @@ def test_get_path_gs_retries_after_failed_lookup(gs_default_auth) -> None:
         _get_path("gs://bucket/a", "x.json")
     write_path, _ = _get_path("gs://bucket/a", "x.json")
 
-    assert write_path.client is serde._GS_CLIENT[1]
+    assert write_path.client is serde._gs_client()
     assert calls == [1, 1]
