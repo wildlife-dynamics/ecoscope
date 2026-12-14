@@ -583,6 +583,7 @@ def test_a_patrol_read_fills_its_slots_from_their_defaults(roots, patrol_legs_df
 
 
 TRANSFORM = "ecoscope:transform"
+COLUMN_SLOT = "ecoscope:column_slot"
 DATA_SET_PROPERTY = {
     "default": None,
     TRANSFORM: [{"transformer": "StudioDataSetResolver", "transformer_kws": {}}],
@@ -701,9 +702,24 @@ def test_the_line_chart_read_prefers_a_time_column_for_the_x_axis(tmp_path):
     df = read_line_chart_table(
         data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=LineChartTable(data_set="d", table="t")
     )
-    assert list(df.columns) == ["category", "value", "series"]
+    assert list(df.columns) == ["category"]
     assert df["category"].tolist() == day_table()["day"].tolist()
-    assert df["series"].tolist() == ["foot", "car"]
+
+
+@pytest.mark.parametrize(
+    "task, model, chosen",
+    [
+        (read_bar_chart_table, BarChartTable, {"value": "count", "series": "patrol_type"}),
+        (read_line_chart_table, LineChartTable, {"value": "count", "series": "patrol_type"}),
+        (read_pie_chart_table, PieChartTable, {"value": "count"}),
+    ],
+)
+def test_a_chart_reads_value_and_series_only_when_chosen(tmp_path, task, model, chosen):
+    roots = chart_roots(tmp_path, day_table(), DAY_KINDS)
+    assert list(task(data_set_roots=roots, source=model(data_set="d", table="t"))) == ["category"]
+    df = task(data_set_roots=roots, source=model(data_set="d", table="t", columns=chosen))
+    assert list(df.columns) == ["category", *chosen]
+    assert df["value"].tolist() == [3, 5]
 
 
 def test_the_line_chart_read_puts_a_category_column_on_the_x_axis_before_a_number(tmp_path):
@@ -712,16 +728,15 @@ def test_the_line_chart_read_puts_a_category_column_on_the_x_axis_before_a_numbe
         data_set_roots=chart_roots(tmp_path, frame, {"month": "category", "count": "number"}),
         source=LineChartTable(data_set="d", table="t"),
     )
-    assert list(df.columns) == ["category", "value"]
+    assert list(df.columns) == ["category"]
     assert df["category"].tolist() == ["2026-01", "2026-02"]
-    assert df["value"].tolist() == [3, 5]
 
 
 def test_the_bar_chart_read_prefers_a_category_column_for_the_x_axis(tmp_path):
     df = read_bar_chart_table(
         data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=BarChartTable(data_set="d", table="t")
     )
-    assert list(df.columns) == ["category", "value"]
+    assert list(df.columns) == ["category"]
     assert df["category"].tolist() == ["foot", "car"]
 
 
@@ -729,6 +744,51 @@ def test_the_line_chart_read_form_has_a_column_per_slot():
     schema = jsonschema_from_task_func(read_line_chart_table)
     columns = schema["$defs"]["LineChartColumns"]["properties"]
     assert [c["title"] for c in columns.values()] == ["X axis", "Value", "Series"]
+
+
+COLUMNS_HELP = "Choose the columns the chart reads from the table."
+X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
+VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+
+
+@pytest.mark.parametrize(
+    "task, model, descriptions",
+    [
+        (
+            read_bar_chart_table,
+            BarChartTable,
+            {
+                "category": X_AXIS_HELP,
+                "value": VALUE_HELP,
+                "series": "Optional. A category column that splits the chart into one bar per value.",
+            },
+        ),
+        (
+            read_line_chart_table,
+            LineChartTable,
+            {
+                "category": X_AXIS_HELP,
+                "value": VALUE_HELP,
+                "series": "Optional. A category column that splits the chart into one line per value.",
+            },
+        ),
+        (
+            read_pie_chart_table,
+            PieChartTable,
+            {"category": "The category column that gives the pie its slices.", "value": VALUE_HELP},
+        ),
+    ],
+)
+def test_a_chart_read_form_explains_its_columns(task, model, descriptions):
+    schema = jsonschema_from_task_func(task)
+    name = model.__name__
+    assert schema["$defs"][name]["properties"]["columns"]["description"] == COLUMNS_HELP
+    columns = schema["$defs"][f"{name.removesuffix('Table')}Columns"]["properties"]
+    assert {slot: column["description"] for slot, column in columns.items()} == descriptions
+    assert {slot for slot, column in columns.items() if column[COLUMN_SLOT].get("choice_only")} == set(descriptions) - {
+        "category"
+    }
+    assert all("description" not in column[COLUMN_SLOT] for column in columns.values())
 
 
 @pytest.mark.parametrize(

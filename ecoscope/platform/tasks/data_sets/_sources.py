@@ -26,11 +26,13 @@ def column_slot(
     optional: bool = False,
     choice_only: bool = False,
     label: str | None = None,
+    description: str | None = None,
 ) -> Any:
     """The field of a columns model that holds the column chosen for one slot.
 
-    `slot` is the field's own name. The field's title is the slot's label, and the slot
-    itself is kept in the field's schema, for `slots_of` to read back.
+    `slot` is the field's own name. The field's title is the slot's label, its
+    description is `description`, and the slot itself is kept in the field's schema,
+    for `slots_of` to read back.
     """
     definition = ColumnSlot(
         slot=slot,
@@ -46,6 +48,7 @@ def column_slot(
     return Field(
         default=None,
         title=definition.label,
+        description=description,
         json_schema_extra={
             **_transform("StudioColumnResolver", depends_on_relative="../table"),
             COLUMN_SLOT_KEYWORD: definition.model_dump(mode="json", exclude_defaults=True),
@@ -75,33 +78,61 @@ class CategoryValueTable(DataSetTable):
     columns: CategoryValueColumns = Field(default_factory=CategoryValueColumns, title="Columns")
 
 
+_CHART_COLUMNS_HELP = "Choose the columns the chart reads from the table."
+_X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
+_VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+
+
+def _value_slot() -> Any:
+    return column_slot("value", "number", optional=True, choice_only=True, label="Value", description=_VALUE_HELP)
+
+
+def _series_slot(mark: str) -> Any:
+    return column_slot(
+        "series",
+        "category",
+        optional=True,
+        choice_only=True,
+        label="Series",
+        description=f"Optional. A category column that splits the chart into one {mark} per value.",
+    )
+
+
 class BarChartColumns(SlotColumns):
-    category: str | SkipJsonSchema[None] = column_slot("category", ["category", "time", "number"], label="X axis")
-    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
-    series: str | SkipJsonSchema[None] = column_slot("series", "category", optional=True, label="Series")
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", ["category", "time", "number"], label="X axis", description=_X_AXIS_HELP
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
+    series: str | SkipJsonSchema[None] = _series_slot("bar")
 
 
 class BarChartTable(DataSetTable):
-    columns: BarChartColumns = Field(default_factory=BarChartColumns, title="Columns")
+    columns: BarChartColumns = Field(default_factory=BarChartColumns, title="Columns", description=_CHART_COLUMNS_HELP)
 
 
 class LineChartColumns(SlotColumns):
-    category: str | SkipJsonSchema[None] = column_slot("category", ["time", "category", "number"], label="X axis")
-    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
-    series: str | SkipJsonSchema[None] = column_slot("series", "category", optional=True, label="Series")
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", ["time", "category", "number"], label="X axis", description=_X_AXIS_HELP
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
+    series: str | SkipJsonSchema[None] = _series_slot("line")
 
 
 class LineChartTable(DataSetTable):
-    columns: LineChartColumns = Field(default_factory=LineChartColumns, title="Columns")
+    columns: LineChartColumns = Field(
+        default_factory=LineChartColumns, title="Columns", description=_CHART_COLUMNS_HELP
+    )
 
 
 class PieChartColumns(SlotColumns):
-    category: str | SkipJsonSchema[None] = column_slot("category", "category", label="Category")
-    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", "category", label="Category", description="The category column that gives the pie its slices."
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
 
 
 class PieChartTable(DataSetTable):
-    columns: PieChartColumns = Field(default_factory=PieChartColumns, title="Columns")
+    columns: PieChartColumns = Field(default_factory=PieChartColumns, title="Columns", description=_CHART_COLUMNS_HELP)
 
 
 class PatrolTracksColumns(SlotColumns):
