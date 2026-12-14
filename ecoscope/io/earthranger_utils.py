@@ -183,6 +183,24 @@ def geometry_from_event_geojson(
     return df
 
 
+def drop_untyped_events(events_df: pd.DataFrame) -> pd.DataFrame:
+    """Drop events with no event type, logging their ids.
+
+    The warehouse leaves event_type null when an event's type didn't resolve at
+    ingestion; one such row would otherwise fail event schema validation for the
+    whole frame.
+    """
+    untyped = events_df["event_type"].isna()
+    if untyped.any():
+        logger.warning(
+            "Dropping %d event(s) with no event type: %s",
+            untyped.sum(),
+            events_df.loc[untyped, "id"].tolist(),
+        )
+        events_df = events_df[~untyped]
+    return events_df
+
+
 def unpack_events_from_patrols_df(
     patrols_df: pd.DataFrame,
     event_type: list[str] | None = None,
@@ -215,7 +233,7 @@ def unpack_events_from_patrols_df(
     events_df["time"] = events_df["geojson"].apply(
         lambda x: x.get("properties", {}).get("datetime") if isinstance(x, dict) else None
     )
-    events_df = events_df.dropna(subset="time").reset_index()
+    events_df = drop_untyped_events(events_df.dropna(subset="time")).reset_index()
     events_df = clean_time_cols(events_df)
 
     return gpd.GeoDataFrame(events_df, geometry="geometry", crs=4326)

@@ -114,7 +114,8 @@ def _make_nested_patrols_arrow_table(
 ):
     """Build a pa.Table matching PATROLS_WITH_EVENTS_NESTED_SCHEMA_V1 (one patrol,
     one segment, one event per provided event_time). `segment_extra` adds or overrides
-    segment fields (team / members / assets / *_details)."""
+    segment fields (team / members / assets / *_details). `event_type` may be one type
+    per event."""
     import datetime as dt
 
     import pyarrow as pa
@@ -125,7 +126,7 @@ def _make_nested_patrols_arrow_table(
         {
             "id": f"ev{i}",
             "serial_number": i,
-            "event_type": event_type,
+            "event_type": event_type[i] if isinstance(event_type, tuple) else event_type,
             "event_time": dt.datetime.fromisoformat(t).replace(tzinfo=dt.timezone.utc),
             "priority": 0,
             "title": "title",
@@ -208,12 +209,16 @@ _EVENT_TIME_RANGE = TimeRange(
 
 
 @requires_dwh_events
-def test_get_events_via_warehouse_client():
+def test_get_events_via_warehouse_client(caplog):
     """Warehouse branch: rename event_type_value/event_category_value/event_time,
-    tz-aware time, geometry preserved, and the frame satisfies the strict schema."""
+    tz-aware time, geometry preserved, events with no type dropped, and the frame
+    satisfies the strict schema."""
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
-    mock_warehouse_client.get_events.return_value = _make_events_arrow_table()
+    mock_warehouse_client.get_events.return_value = _make_events_arrow_table(
+        event_type_values=("hwc_rep", None),
+        event_category_values=("monitoring", "monitoring"),
+    )
 
     mock_legacy_client.warehouse = mock_warehouse_client
     result = get_events(
@@ -223,6 +228,7 @@ def test_get_events_via_warehouse_client():
         raise_on_empty=False,
     )
 
+    assert "Dropping 1 event(s) with no event type: ['e1']" in caplog.text
     mock_warehouse_client.get_events.assert_called_once()
     mock_legacy_client.api.get_events.assert_not_called()
     assert isinstance(result, gpd.GeoDataFrame)
@@ -728,12 +734,15 @@ def test_get_patrols_via_warehouse_client_empty():
 
 
 @requires_dwh_events
-def test_get_patrol_events_via_warehouse_client():
+def test_get_patrol_events_via_warehouse_client(caplog):
     """Warehouse get_patrol_events derives events from get_patrols + unpack (does not
-    call the warehouse get_patrol_events, honoring the no-DAG-change constraint)."""
+    call the warehouse get_patrol_events, honoring the no-DAG-change constraint), and
+    drops events with no type."""
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
-    mock_warehouse_client.get_patrols.return_value = _make_nested_patrols_arrow_table()
+    mock_warehouse_client.get_patrols.return_value = _make_nested_patrols_arrow_table(
+        event_times=("2015-02-01", "2015-02-01"), event_type=("hwc_rep", None)
+    )
 
     mock_legacy_client.warehouse = mock_warehouse_client
     result = get_patrol_events(
@@ -751,6 +760,7 @@ def test_get_patrol_events_via_warehouse_client():
     assert "event_type" in result.columns
     assert "geometry" in result.columns
     assert result["event_type"].tolist() == ["hwc_rep"]
+    assert "Dropping 1 event(s) with no event type: ['ev1']" in caplog.text
     _assert_valid_events_gdf(result)
 
 
