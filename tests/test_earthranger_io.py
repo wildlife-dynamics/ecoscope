@@ -578,6 +578,11 @@ def test_get_spatial_features_group_from_bad_name(er_io):
         er_io.get_spatial_features_group(spatial_features_group_name="Not a real group name")
 
 
+def test_get_subjectgroup_observations_from_bad_name(er_io):
+    with pytest.raises(ValueError, match=r"Subject group 'Not a real group name' not found in EarthRanger"):
+        er_io.get_subjectgroup_observations(subject_group_name="Not a real group name")
+
+
 def test_get_spatial_features_both_keys_raises(er_io):
     with pytest.raises(
         AssertionError,

@@ -218,18 +218,22 @@ class EarthRangerIO(ERClient):
         assert params.get("subject_group") is None or params.get("group_name") is None
 
         if params.get("group_name") is not None:
+            group_name = params.pop("group_name")
             try:
                 params["subject_group"] = self._get(
                     "subjectgroups/",
                     params={
-                        "group_name": params.pop("group_name"),
+                        "group_name": group_name,
                         "include_inactive": True,
                         "include_hidden": True,
                         "flat": True,
                     },
                 )[0]["id"]
-            except IndexError:
-                raise KeyError("`group_name` not found")
+            except IndexError as e:
+                raise ValueError(
+                    f"Subject group {group_name!r} not found in EarthRanger, or not visible to this user. "
+                    "It may have been renamed or deleted; re-select it in the workflow."
+                ) from e
 
         if params.get("id") is not None:
             params["id"] = str(params.get("id")).split(",")
