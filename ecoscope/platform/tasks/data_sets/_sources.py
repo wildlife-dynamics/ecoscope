@@ -73,6 +73,35 @@ class CategoryValueTable(DataSetTable):
     columns: CategoryValueColumns = Field(default_factory=CategoryValueColumns, title="Columns")
 
 
+class BarChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot("category", ["category", "time", "number"], label="X axis")
+    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
+    series: str | SkipJsonSchema[None] = column_slot("series", "category", optional=True, label="Series")
+
+
+class BarChartTable(DataSetTable):
+    columns: BarChartColumns = Field(default_factory=BarChartColumns, title="Columns")
+
+
+class LineChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot("category", ["time", "number", "category"], label="X axis")
+    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
+    series: str | SkipJsonSchema[None] = column_slot("series", "category", optional=True, label="Series")
+
+
+class LineChartTable(DataSetTable):
+    columns: LineChartColumns = Field(default_factory=LineChartColumns, title="Columns")
+
+
+class PieChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot("category", "category", label="Category")
+    value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
+
+
+class PieChartTable(DataSetTable):
+    columns: PieChartColumns = Field(default_factory=PieChartColumns, title="Columns")
+
+
 class PatrolTracksColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
     patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")

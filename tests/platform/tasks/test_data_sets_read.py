@@ -10,27 +10,33 @@ from wt_registry.jsonschema import jsonschema_from_task_func
 from ecoscope.platform.column_slots import ColumnSlot
 from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import (
+    BarChartTable,
     CategoryValueTable,
     DataSetTable,
     EventsTable,
+    LineChartTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
     PatrolTrajectoriesTable,
+    PieChartTable,
     SpatialFeatureGroupsTable,
     SubjectDayNightTable,
     SubjectNsdTable,
     SubjectRelocationsTable,
     SubjectTrajectoriesTable,
     gather_data_sets,
+    read_bar_chart_table,
     read_category_value_table,
     read_data_set_manifest,
     read_data_set_table,
     read_events_table,
+    read_line_chart_table,
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
     read_patrol_trajectories_table,
+    read_pie_chart_table,
     read_spatial_feature_groups_table,
     read_subject_day_night_table,
     read_subject_nsd_table,
@@ -643,11 +649,85 @@ def test_the_category_value_read_form_adds_a_column_per_slot():
     }
 
 
+def chart_roots(tmp_path, frame, kinds):
+    columns = [{"name": name, "kind": kind, "label": name, "source": "builtin"} for name, kind in kinds.items()]
+    gather_data_sets(
+        data_set="d",
+        tables={"t": {"table_type": "table", "frame": frame, "allow_generic": True, "columns": columns}},
+        root_path=str(tmp_path),
+    )
+    return json.dumps({"d": str(tmp_path)})
+
+
+DAY_KINDS = {"day": "time", "patrol_type": "category", "count": "number"}
+
+
+def day_table():
+    return pd.DataFrame(
+        {
+            "day": pd.to_datetime(["2024-01-01", "2024-01-02"], utc=True),
+            "patrol_type": ["foot", "car"],
+            "count": [3, 5],
+        }
+    )
+
+
+def test_a_chart_read_returns_only_its_bound_slot_columns(tmp_path):
+    from shapely.geometry import Point
+
+    frame = gpd.GeoDataFrame(
+        {"patrol_type": ["foot", "car"], "count": [3, 5]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326"
+    )
+    kinds = {"patrol_type": "category", "count": "number", "geometry": "geometry"}
+    df = read_pie_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, kinds),
+        source=PieChartTable(data_set="d", table="t", columns={"category": "patrol_type", "value": "count"}),
+    )
+    assert list(df.columns) == ["category", "value"]
+    assert not isinstance(df, gpd.GeoDataFrame)
+
+
+def test_a_chart_read_drops_a_table_column_named_like_an_unbound_slot(tmp_path):
+    frame = pd.DataFrame({"patrol_type": ["foot", "car"], "value": ["a", "b"], "series": ["c", "d"]})
+    kinds = {"patrol_type": "category", "value": "text", "series": "text"}
+    df = read_bar_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, kinds), source=BarChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category"]
+    assert df["category"].tolist() == ["foot", "car"]
+
+
+def test_the_line_chart_read_prefers_a_time_column_for_the_x_axis(tmp_path):
+    df = read_line_chart_table(
+        data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=LineChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category", "value", "series"]
+    assert df["category"].tolist() == day_table()["day"].tolist()
+    assert df["series"].tolist() == ["foot", "car"]
+
+
+def test_the_bar_chart_read_prefers_a_category_column_for_the_x_axis(tmp_path):
+    df = read_bar_chart_table(
+        data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=BarChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category", "value"]
+    assert df["category"].tolist() == ["foot", "car"]
+
+
+def test_the_line_chart_read_form_has_a_column_per_slot():
+    schema = jsonschema_from_task_func(read_line_chart_table)
+    columns = schema["$defs"]["LineChartColumns"]["properties"]
+    assert [c["title"] for c in columns.values()] == ["X axis", "Value", "Series"]
+
+
 @pytest.mark.parametrize(
     "task, model",
     [
         (read_data_set_table, DataSetTable),
         (read_category_value_table, CategoryValueTable),
+        (read_bar_chart_table, BarChartTable),
+        (read_line_chart_table, LineChartTable),
+        (read_pie_chart_table, PieChartTable),
         (read_patrol_tracks_table, PatrolTracksTable),
         (read_patrol_trajectories_table, PatrolTrajectoriesTable),
         (read_events_table, EventsTable),

@@ -21,13 +21,16 @@ from ecoscope.platform.data_sets import (
 from ecoscope.platform.serde import _get_path
 
 from ._sources import (
+    BarChartTable,
     CategoryValueTable,
     DataSetTable,
     EventsTable,
+    LineChartTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
     PatrolTrajectoriesTable,
+    PieChartTable,
     SpatialFeatureGroupsTable,
     SubjectDayNightTable,
     SubjectNsdTable,
@@ -88,7 +91,9 @@ def _rename_to_slots(df: pd.DataFrame, resolved: dict[str, str]) -> pd.DataFrame
     return df
 
 
-def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
+def _read_table(
+    data_set_roots: str, source: DataSetTable, name: str, only_slots: bool = False
+) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
     try:
         roots = json.loads(data_set_roots)
     except json.JSONDecodeError:
@@ -138,7 +143,10 @@ def _read_table(data_set_roots: str, source: DataSetTable, name: str) -> AnyData
         raise DataSetSchemaError(
             f"{name}: table {table_id} of {manifest.data_set} lacks {', '.join(absent)}, which its manifest lists"
         )
-    return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, _rename_to_slots(frame, resolved))
+    renamed = _rename_to_slots(frame, resolved)
+    if only_slots:
+        renamed = pd.DataFrame(renamed[list(resolved)])
+    return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, renamed)
 
 
 DataSetRoots = Annotated[str, Field(description="JSON map of data set id to its results root", exclude=True)]
@@ -190,6 +198,69 @@ def read_category_value_table(
         A GeoDataFrame when the table has a geometry column, otherwise a DataFrame.
     """
     return _read_table(data_set_roots, source, "table")
+
+
+@register()
+def read_bar_chart_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[BarChartTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty, Field()]:
+    """Read a table for a bar chart, its bound columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `BarChartTable`. Errors name this input
+    `table`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A DataFrame of only the columns bound to a slot, named after their slots, in slot
+        order. An optional slot left unbound has no column.
+    """
+    return cast(AnyDataFrameOrEmpty, _read_table(data_set_roots, source, "table", only_slots=True))
+
+
+@register()
+def read_line_chart_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[LineChartTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty, Field()]:
+    """Read a table for a line chart, its bound columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `LineChartTable`. Errors name this input
+    `table`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A DataFrame of only the columns bound to a slot, named after their slots, in slot
+        order. An optional slot left unbound has no column.
+    """
+    return cast(AnyDataFrameOrEmpty, _read_table(data_set_roots, source, "table", only_slots=True))
+
+
+@register()
+def read_pie_chart_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[PieChartTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty, Field()]:
+    """Read a table for a pie chart, its bound columns named after the input's slots.
+
+    As `read_data_set_table`, with the slots of `PieChartTable`. Errors name this input
+    `table`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for each slot.
+
+    Returns:
+        A DataFrame of only the columns bound to a slot, named after their slots, in slot
+        order. An optional slot left unbound has no column.
+    """
+    return cast(AnyDataFrameOrEmpty, _read_table(data_set_roots, source, "table", only_slots=True))
 
 
 @register()
