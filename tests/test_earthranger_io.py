@@ -189,12 +189,12 @@ def test_get_patrols_with_invalid_type_value(er_io):
 
 
 @pytest.mark.parametrize(
-    "patrol_type_value, expected_patrol_type_filter, expect_lookup",
+    "patrol_type_value, expected_patrol_type_filter, expected_lookup_kwargs",
     [
-        (None, [], False),
-        ([], ["id-a", "id-b"], True),
-        (["a"], ["id-a"], True),
-        ("a", ["id-a"], True),
+        (None, [], None),
+        ([], ["id-a", "id-b"], {"include_inactive": False}),
+        (["a"], ["id-a"], {"include_inactive": True}),
+        ("a", ["id-a"], {"include_inactive": True}),
     ],
 )
 @patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
@@ -204,15 +204,15 @@ def test_get_patrols_patrol_type_value_filter(
     get_objects_mock,
     patrol_type_value,
     expected_patrol_type_filter,
-    expect_lookup,
+    expected_lookup_kwargs,
     er_io,
 ):
     """
-    An empty patrol_type_value list means "all patrol types", enumerated from the
+    An empty patrol_type_value list means "all active patrol types", enumerated from the
     patrol types lookup, while None applies no patrol type filter at all.
     """
     patrol_types_mock.return_value = pd.DataFrame(
-        [{"id": "id-a", "value": "a"}, {"id": "id-b", "value": "b"}]
+        [{"id": "id-a", "value": "a", "is_active": True}, {"id": "id-b", "value": "b", "is_active": True}]
     ).set_index("id")
     get_objects_mock.return_value = {}
 
@@ -220,9 +220,74 @@ def test_get_patrols_patrol_type_value_filter(
 
     sent_filter = json.loads(get_objects_mock.mock_calls[0].kwargs["filter"])
     assert sent_filter["patrol_type"] == expected_patrol_type_filter
-    assert patrol_types_mock.called == expect_lookup
-    if expect_lookup:
-        assert patrol_types_mock.mock_calls[0].kwargs == {"include_inactive": False}
+    assert patrol_types_mock.called == (expected_lookup_kwargs is not None)
+    if expected_lookup_kwargs is not None:
+        assert patrol_types_mock.mock_calls[0].kwargs == expected_lookup_kwargs
+
+
+def _active_and_inactive_patrol_types(a_active=True, b_active=False):
+    return pd.DataFrame(
+        [{"id": "id-a", "value": "a", "is_active": a_active}, {"id": "id-b", "value": "b", "is_active": b_active}]
+    ).set_index("id")
+
+
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
+def test_get_patrols_drops_inactive_selected_type(patrol_types_mock, get_objects_mock, er_io, caplog):
+    patrol_types_mock.return_value = _active_and_inactive_patrol_types()
+    get_objects_mock.return_value = {}
+
+    with caplog.at_level("WARNING"):
+        er_io.get_patrols(since="2017-01-01", until="2017-04-01", patrol_type_value=["a", "b"])
+
+    sent_kwargs = get_objects_mock.mock_calls[0].kwargs
+    assert json.loads(sent_kwargs["filter"])["patrol_type"] == ["id-a"]
+    assert sent_kwargs["patrol_type_value"] == ["a"]
+    assert "Skipping inactive patrol type(s) on https://mep-dev.pamdas.org: 'b'" in caplog.text
+
+
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
+def test_get_patrols_all_selected_types_inactive_raises(patrol_types_mock, get_objects_mock, er_io):
+    patrol_types_mock.return_value = _active_and_inactive_patrol_types(a_active=False)
+
+    with pytest.raises(
+        ValueError, match="None of the selected patrol types are still active on https://mep-dev.pamdas.org: 'a', 'b'"
+    ):
+        er_io.get_patrols(since="2017-01-01", until="2017-04-01", patrol_type_value=["a", "b"])
+
+    assert not get_objects_mock.called
+
+
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
+def test_get_patrols_only_active_type_deactivated_says_reselect(patrol_types_mock, get_objects_mock, er_io):
+    """The site's only active type was deactivated: say re-select, not "no active patrol types"."""
+    patrol_types_mock.side_effect = lambda include_inactive=False: (
+        pd.DataFrame([{"id": "id-b", "value": "b", "is_active": False}]).set_index("id")
+        if include_inactive
+        else pd.DataFrame()
+    )
+
+    with pytest.raises(ValueError, match="None of the selected patrol types are still active"):
+        er_io.get_patrols(since="2017-01-01", until="2017-04-01", patrol_type_value=["b"])
+
+    assert not get_objects_mock.called
+
+
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
+@patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
+def test_get_patrols_unknown_type_value_raises_not_found(patrol_types_mock, get_objects_mock, er_io):
+    patrol_types_mock.return_value = _active_and_inactive_patrol_types()
+
+    with pytest.raises(
+        ValueError,
+        match="Patrol type\\(s\\) 'zzz' were not found on https://mep-dev.pamdas.org. "
+        "Re-select patrol types in your workflow.",
+    ):
+        er_io.get_patrols(since="2017-01-01", until="2017-04-01", patrol_type_value=["zzz"])
+
+    assert not get_objects_mock.called
 
 
 @pytest.mark.parametrize(
@@ -253,7 +318,7 @@ def test_get_patrol_types_empty(get_mock, er_io):
     assert er_io.get_patrol_types().empty
 
 
-@pytest.mark.parametrize("patrol_type_value", [[], ["a"]])
+@pytest.mark.parametrize("patrol_type_value", [[]])
 @patch("ecoscope.io.earthranger.EarthRangerIO.get_objects_multithreaded")
 @patch("ecoscope.io.earthranger.EarthRangerIO.get_patrol_types")
 def test_get_patrols_raises_when_no_active_patrol_types(patrol_types_mock, get_objects_mock, patrol_type_value, er_io):
