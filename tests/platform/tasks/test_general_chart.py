@@ -74,6 +74,23 @@ def test_series_splits_into_one_trace_per_value():
     assert '"showlegend":true' in plot
 
 
+def test_series_on_a_category_x_axis_keep_the_axis_in_sorted_order():
+    df = pd.DataFrame(
+        {
+            "category": ["2026-02", "2026-03", "2026-01", "2026-02"],
+            "value": [2, 4, 1, 3],
+            "series": ["a", "a", "b", "b"],
+        }
+    )
+
+    spec = draw_general_chart(
+        dataframe=df, chart_type="line", compares=ChartCompares(mode="series"), output_type="json"
+    ).model_dump()
+
+    assert [trace["x"] for trace in spec["data"]] == [["2026-02", "2026-03"], ["2026-01", "2026-02"]]
+    assert spec["layout"]["xaxis"]["categoryorder"] == "category ascending"
+
+
 def test_compares_can_be_given_as_a_dict():
     plot = draw_general_chart(dataframe=CATEGORY_DF, chart_type="bar", compares={"mode": "series"})  # type: ignore[arg-type]
 
@@ -263,6 +280,14 @@ def test_pie_colors_follow_the_palette():
     plot = draw_general_pie_chart(dataframe=CATEGORY_DF, palette=["#111111", "#222222"])
 
     assert '"colors":["#111111","#222222"]' in plot
+
+
+def test_pie_cycles_custom_colors_over_more_slices():
+    df = pd.DataFrame({"category": ["a", "b", "c", "d", "e"], "value": [1, 2, 3, 4, 5]})
+
+    plot = draw_general_pie_chart(dataframe=df, palette=["#111111", "#222222"])
+
+    assert '"colors":["#111111","#222222","#111111","#222222","#111111"]' in plot
 
 
 def test_pie_counts_rows_without_a_value_column():

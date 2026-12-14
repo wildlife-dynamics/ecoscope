@@ -84,7 +84,7 @@ class BarChartTable(DataSetTable):
 
 
 class LineChartColumns(SlotColumns):
-    category: str | SkipJsonSchema[None] = column_slot("category", ["time", "number", "category"], label="X axis")
+    category: str | SkipJsonSchema[None] = column_slot("category", ["time", "category", "number"], label="X axis")
     value: str | SkipJsonSchema[None] = column_slot("value", "number", optional=True, label="Value")
     series: str | SkipJsonSchema[None] = column_slot("series", "category", optional=True, label="Series")
 

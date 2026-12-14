@@ -706,6 +706,17 @@ def test_the_line_chart_read_prefers_a_time_column_for_the_x_axis(tmp_path):
     assert df["series"].tolist() == ["foot", "car"]
 
 
+def test_the_line_chart_read_puts_a_category_column_on_the_x_axis_before_a_number(tmp_path):
+    frame = pd.DataFrame({"month": ["2026-01", "2026-02"], "count": [3, 5]})
+    df = read_line_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, {"month": "category", "count": "number"}),
+        source=LineChartTable(data_set="d", table="t"),
+    )
+    assert list(df.columns) == ["category", "value"]
+    assert df["category"].tolist() == ["2026-01", "2026-02"]
+    assert df["value"].tolist() == [3, 5]
+
+
 def test_the_bar_chart_read_prefers_a_category_column_for_the_x_axis(tmp_path):
     df = read_bar_chart_table(
         data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=BarChartTable(data_set="d", table="t")

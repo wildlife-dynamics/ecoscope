@@ -1012,5 +1012,43 @@
         ]
       }
     ]
+  },
+  {
+    "name": "several kinds: a category column takes the x axis before a number column",
+    "slots": [
+      {
+        "slot": "category",
+        "kind": [
+          "time",
+          "category",
+          "number"
+        ]
+      },
+      {
+        "slot": "value",
+        "kind": "number"
+      },
+      {
+        "slot": "series",
+        "kind": "category",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "month",
+        "kind": "category"
+      },
+      {
+        "name": "count",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "category": "month",
+      "value": "count"
+    },
+    "problems": []
   }
 ]

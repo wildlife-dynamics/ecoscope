@@ -239,6 +239,7 @@ def draw_general_chart(
         layout_style=layout_style,
         output_type=output_type,
         widget_id=widget_id,
+        sort_categories=not is_time and not pd.api.types.is_numeric_dtype(dataframe["category"]),
     )
 
 
@@ -309,13 +310,14 @@ def draw_general_pie_chart(
         }
     )
 
+    colors = _resolve_palette_colors(palette, len(slices))
     plot = pie_chart(
         data=slices,
         value_column="value",
         label_column="label",
         style_kwargs={
             "textinfo": slice_labels,
-            "marker_colors": _resolve_palette_colors(palette, len(slices)),
+            "marker_colors": [colors[i % len(colors)] for i in range(len(slices))] if colors else None,
         },
     )
     return _render_figure(plot, output_type, widget_id)
