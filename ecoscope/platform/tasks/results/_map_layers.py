@@ -120,7 +120,7 @@ def create_map_layers(
     category column to colour by. A layer's data is written to `root_path` as GeoArrow
     parquet with its colours. Rows without a geometry are left out, and a layer with no
     row left is not drawn. Errors name a layer `layers[i]`, counting from 1.
-    A table without a CRS is taken to be in EPSG:4326.
+    Each layer is written in EPSG:4326; a table without a CRS is taken to be in it already.
 
     The layers that have one colour share a legend, "Layers"; a layer coloured by a
     column has its own, titled by the layer's name.
@@ -144,6 +144,8 @@ def create_map_layers(
         gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty].reset_index(drop=True)
         if gdf.empty:
             continue
+        # `draw_map` draws a layer's written data as it is, so it is written in degrees.
+        gdf = gdf.to_crs("EPSG:4326")
         geometry_type = _geometry_type(gdf, name)
         title = layer.name or cast(str, layer.source.table)
         legend: LegendSegment | None = None

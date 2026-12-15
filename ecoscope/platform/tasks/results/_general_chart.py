@@ -20,6 +20,7 @@ from ecoscope.platform.tasks.results._ecoplot import (
     PlotStyle,
     _render_figure,
 )
+from ecoscope.platform.tasks.results._map_layers import NO_VALUE_LABEL
 
 Statistic = Literal["sum", "count", "mean", "min", "max", "median", "nunique"]
 
@@ -116,8 +117,9 @@ def draw_general_chart(
 
     The dataframe holds the columns bound to the chart's slots: `category` (the
     x axis: a time, number or category column), and optionally `value` and `series`.
-    A `series` column splits the chart into one series per value; without one the chart
-    draws a single series. Time settings are ignored when the x axis is not a time column.
+    A `series` column splits the chart into one series per value, and rows without one
+    are drawn as a "No value" series; without the column the chart draws a single series.
+    Time settings are ignored when the x axis is not a time column.
 
     Args:
     dataframe (pd.DataFrame): The input dataframe.
@@ -150,6 +152,10 @@ def draw_general_chart(
         if layout.showlegend is None:
             layout.showlegend = False
         layout_style = layout
+    else:
+        # grouping drops nulls, which would leave rows out of the chart's totals
+        series = dataframe[series_column]
+        dataframe = dataframe.assign(series=series.astype(object).where(series.notna(), NO_VALUE_LABEL))
 
     return draw_chart(
         dataframe=dataframe,

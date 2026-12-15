@@ -2,6 +2,7 @@ import json
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
 import pytest
 from pydantic import ValidationError
 from shapely.geometry import LineString, Point, Polygon
@@ -30,6 +31,7 @@ def root(tmp_path):
         "zones": frame([Polygon([(36, -1), (37, -1), (37, -2)])], zone=["north"]),
         "mixed": frame([Point(36, -1), LineString([(36, -1), (37, -2)])], label=["a", "b"]),
         "nowhere": frame([None], label=["a"]),
+        "projected": frame([Point(36, -1), None], label=["a", "b"]).to_crs("EPSG:32737"),
         "counts": pd.DataFrame({"species": ["lion"], "n": [1]}),
     }
     data_set = tmp_path / "data_set"
@@ -99,6 +101,13 @@ def test_a_layer_left_out_of_the_legend(root):
 
 def test_a_layer_with_no_geometry_left_is_not_drawn(root):
     assert create_map_layers(layers=[layer("nowhere")], **root) == []
+
+
+def test_a_layer_in_a_projected_crs_is_written_in_degrees(root):
+    (points,) = create_map_layers(layers=[layer("projected")], **root)
+    assert points.geodataframe.crs == "EPSG:4326"
+    (point,) = pq.read_table(points.data_url)["geometry"].to_pylist()
+    assert (point["x"], point["y"]) == pytest.approx((36, -1))
 
 
 @pytest.mark.parametrize(

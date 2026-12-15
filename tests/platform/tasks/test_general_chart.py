@@ -10,6 +10,7 @@ from ecoscope.platform.tasks.results._general_chart import (
     draw_general_chart,
     draw_general_pie_chart,
 )
+from ecoscope.platform.tasks.results._map_layers import NO_VALUE_LABEL
 
 SERIES_DF = pd.DataFrame({"category": ["a", "b", "a"], "value": [2, 3, 5], "series": ["x", "y", "y"]})
 CATEGORY_DF = SERIES_DF[["category", "value"]]
@@ -71,6 +72,18 @@ def test_a_series_column_splits_a_count_too():
     spec = draw_general_chart(dataframe=SERIES_DF[["category", "series"]], chart_type="bar", output_type="json")
 
     assert [(trace["name"], list(trace["y"])) for trace in spec.model_dump()["data"]] == [("x", [1]), ("y", [1, 1])]
+
+
+@pytest.mark.parametrize("dtype", ["object", "category"])
+def test_rows_without_a_series_value_are_drawn_as_their_own_series(dtype):
+    series = pd.Series(["x", None, None, None], dtype=dtype)
+    df = pd.DataFrame({"category": ["a", "a", "b", "b"], "series": series})
+
+    spec = draw_general_chart(dataframe=df, chart_type="bar", output_type="json")
+
+    traces = [(trace["name"], list(trace["x"]), list(trace["y"])) for trace in spec.model_dump()["data"]]
+    assert traces == [(NO_VALUE_LABEL, ["a", "b"], [1, 2]), ("x", ["a"], [1])]
+    assert df["series"].isna().sum() == 3
 
 
 def test_series_on_a_category_x_axis_keep_the_axis_in_sorted_order():
