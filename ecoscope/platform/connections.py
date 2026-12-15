@@ -154,7 +154,14 @@ class EarthRangerClientProtocol(Protocol):
 
     def get_patrol_types(self, include_inactive: bool = False) -> AnyDataFrame: ...
 
-    def get_subjects(self, id: str | None = None, include_inactive: bool | None = None) -> AnyDataFrame: ...
+    def get_subjects(
+        self,
+        id: str | None = None,
+        include_inactive: bool | None = None,
+        subject_group_name: str | None = None,
+    ) -> AnyDataFrame: ...
+
+    def get_subject_subtypes(self) -> AnyDataFrame: ...
 
     def get_patrols(
         self,

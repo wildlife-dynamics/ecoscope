@@ -10,6 +10,7 @@ from ecoscope.io.earthranger_utils import (
     decode_raw_event_details,
     normalize_column,
     patrol_segments_from_patrols_df,
+    select_active_patrol_type_values,
     unpack_events_from_patrols_df,
 )
 from ecoscope.io.utils import clean_time_cols
@@ -354,7 +355,8 @@ def test_patrol_segments_excludes_pauses_and_computes_durations(three_leg_df):
     legs = patrol_segments_from_patrols_df(three_leg_df)
     assert legs["patrol_segment_id"].tolist() == ["seg1", "seg3"]
     assert legs["leg_active_seconds"].tolist() == [4 * 3600.0, 3 * 3600.0]
-    assert legs["leg_member_days"].tolist() == [3.0, 3.0]
+    # same 3 members, same day on both legs: 3 member-days for the patrol, split over its legs
+    assert legs["leg_member_days"].tolist() == [1.5, 1.5]
     assert legs["patrol_elapsed_seconds"].tolist()[0] == 8 * 3600.0
     assert pd.isna(legs["patrol_elapsed_seconds"].iloc[1])
     assert legs["patrol_type"].iloc[0] == "foot"
@@ -459,3 +461,107 @@ def test_patrol_segments_details_are_json_strings_and_parquet_safe(tmp_path):
     legs[["patrol_serial_number", "patrol_segment_details", "patrol_type_details"]].to_parquet(
         tmp_path / "legs.parquet"
     )
+
+
+def test_patrol_segments_member_days_count_each_member_once_per_day_across_legs():
+    # one patrol, one day, five legs, two members: 2 member-days, not 10
+    legs = [
+        _leg(f"seg{i}", f"2026-01-05T0{i}:00:00Z", f"2026-01-05T0{i}:30:00Z", members=["a", "b"]) for i in range(1, 6)
+    ]
+    out = patrol_segments_from_patrols_df(_legs_df(legs))
+    assert out["leg_member_days"].sum() == pytest.approx(2.0)
+
+
+def test_patrol_segments_member_days_count_distinct_days_and_members():
+    # day 1: a+b on two legs; day 2: a alone. Distinct (member, day) pairs: (a,1) (b,1) (a,2)
+    df = _legs_df(
+        [
+            _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T10:00:00Z", members=["a", "b"]),
+            _leg("seg2", "2026-01-05T11:00:00Z", "2026-01-05T12:00:00Z", members=["a", "b"]),
+            _leg("seg3", "2026-01-06T08:00:00Z", "2026-01-06T10:00:00Z", members=["a"]),
+        ]
+    )
+    out = patrol_segments_from_patrols_df(df)
+    assert out["leg_member_days"].tolist() == pytest.approx([1.0, 1.0, 1.0])
+
+
+def test_patrol_segments_member_days_are_counted_per_patrol():
+    leg = _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T10:00:00Z", members=["a"])
+    df = pd.DataFrame(
+        [
+            {"id": "p1", "serial_number": 1, "patrol_segments": [leg]},
+            {"id": "p2", "serial_number": 2, "patrol_segments": [{**leg, "id": "seg2"}]},
+        ]
+    )
+    assert patrol_segments_from_patrols_df(df)["leg_member_days"].tolist() == [1.0, 1.0]
+
+
+def test_patrol_segments_member_days_identify_members_by_id():
+    df = _legs_df(
+        [
+            _leg("seg1", "2026-01-05T08:00:00Z", "2026-01-05T09:00:00Z", members=[{"id": "a", "name": "Asha"}]),
+            _leg("seg2", "2026-01-05T10:00:00Z", "2026-01-05T11:00:00Z", members=[{"id": "a", "name": "Asha"}]),
+        ]
+    )
+    assert patrol_segments_from_patrols_df(df)["leg_member_days"].sum() == pytest.approx(1.0)
+
+
+SITE = "https://site.pamdas.org"
+
+
+def _types(rows):
+    return pd.DataFrame(rows)
+
+
+ABC_TYPES = [
+    {"value": "a", "is_active": True},
+    {"value": "b", "is_active": False},
+    {"value": "c", "is_active": True},
+    {"value": "d", "is_active": False},
+]
+
+
+def test_select_active_patrol_type_values_drops_inactive_and_warns(caplog):
+    with caplog.at_level("WARNING"):
+        assert select_active_patrol_type_values(["a", "b", "c"], _types(ABC_TYPES), SITE) == ["a", "c"]
+    assert "Skipping inactive patrol type(s) on https://site.pamdas.org: 'b'" in caplog.text
+    assert caplog.records[-1].args, "log lazily with %-style args, not a pre-formatted string"
+
+
+def test_select_active_patrol_type_values_all_inactive_raises():
+    with pytest.raises(ValueError) as exc:
+        select_active_patrol_type_values(["b", "d"], _types(ABC_TYPES), SITE)
+    assert str(exc.value) == (
+        "None of the selected patrol types are still active on https://site.pamdas.org: 'b', 'd'. "
+        "Re-select patrol types in your workflow."
+    )
+
+
+def test_select_active_patrol_type_values_unknown_raises_not_found():
+    with pytest.raises(ValueError) as exc:
+        select_active_patrol_type_values(["a", "Routine Patrol", "b"], _types(ABC_TYPES), SITE)
+    assert str(exc.value) == (
+        "Patrol type(s) 'Routine Patrol' were not found on https://site.pamdas.org. "
+        "Re-select patrol types in your workflow."
+    )
+
+
+def test_select_active_patrol_type_values_empty_frame_reports_not_found():
+    with pytest.raises(ValueError, match="Patrol type\\(s\\) 'a' were not found"):
+        select_active_patrol_type_values(["a"], pd.DataFrame(), SITE)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pd.DataFrame({"value": ["a", "b"]}),
+        pd.DataFrame({"value": ["a", "b"], "is_active": [None, True]}),
+    ],
+    ids=["no_is_active_column", "null_is_active"],
+)
+def test_select_active_patrol_type_values_missing_or_null_is_active_counts_as_active(frame):
+    assert select_active_patrol_type_values(["a", "b"], frame, SITE) == ["a", "b"]
+
+
+def test_select_active_patrol_type_values_dedupes_in_selection_order():
+    assert select_active_patrol_type_values(["c", "a", "c"], _types(ABC_TYPES), SITE) == ["c", "a"]

@@ -91,3 +91,22 @@ def test_explode_for_groupers_splits_member_days_across_member_ids_too():
     out = explode_for_groupers(df, [ValueGrouper(index_name="patrol_members")])
     assert out["patrol_members"].tolist() == ["s1", "s2", "s3"]
     assert out["leg_member_days"].tolist() == [2.0, 2.0, 1.0]
+
+
+def test_explode_for_groupers_gives_each_member_one_day_for_a_patrol_split_into_legs():
+    from ecoscope.io.earthranger_utils import patrol_segments_from_patrols_df
+
+    segments = [
+        {
+            "id": f"seg{i}",
+            "time_range": {"start_time": f"2026-01-05T0{i}:00:00Z", "end_time": f"2026-01-05T0{i}:30:00Z"},
+            "members": ["s1", "s2"],
+        }
+        for i in range(1, 6)
+    ]
+    legs = patrol_segments_from_patrols_df(
+        pd.DataFrame([{"id": "p1", "serial_number": 1, "patrol_segments": segments}])
+    )
+    legs["patrol_members"] = [s["members"] for s in segments]
+    out = explode_for_groupers(legs, [ValueGrouper(index_name="patrol_members")])
+    assert out.groupby("patrol_members")["leg_member_days"].sum().to_dict() == {"s1": 1.0, "s2": 1.0}

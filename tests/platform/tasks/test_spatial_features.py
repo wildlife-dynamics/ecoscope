@@ -386,3 +386,15 @@ def test_rejects_duplicate_names_from_earthranger(mock_get_sfg, mock_get_client)
 
     with pytest.raises(ValueError, match="Region names must be unique.*Same Name"):
         load_spatial_features_group(config)
+
+
+def test_earthranger_data_source_accepts_name_or_connection():
+    by_name = EarthRangerSpatialFeatures(data_source="er", spatial_features_group_name="g")
+    by_conn = EarthRangerSpatialFeatures(data_source={"name": "er"}, spatial_features_group_name="g")
+    assert by_name.data_source.name == by_conn.data_source.name == "er"
+
+
+def test_earthranger_data_source_is_a_connection_in_the_schema():
+    # The app shows a connection $ref as a dropdown of configured data sources.
+    props = EarthRangerSpatialFeatures.model_json_schema()["properties"]
+    assert props["data_source"]["$ref"] == "#/$defs/EarthRangerConnection"

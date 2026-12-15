@@ -2,19 +2,30 @@ import uuid
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
+import pandera.api.pandas.container
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from shapely.geometry import LineString, Point
 
+from ecoscope.platform.annotations import EmptyDataFrame
 from ecoscope.platform.schemas import (
     EventGDF,
+    EventGDFSchema,
     EventsWithDisplayNamesGDF,
+    EventsWithDisplayNamesGDFSchema,
     PatrolObservationsGDF,
     PatrolsDF,
     RegionsGDF,
     RelocationsGDFSchema,
+    StrictEventsGDFSchema,
+    StrictPatrolObservationsGDFSchema,
+    StrictSubjectGroupObservationsGDFSchema,
     SubjectGroupObservationsGDF,
     TrajectoryGDF,
+    _events_optional_columns,
+    _patrol_obs_optional_columns,
+    _subject_group_obs_optional_columns,
+    _validate_df_columns_are_timezone_aware,
 )
 
 
@@ -348,3 +359,140 @@ def test_regions_schema():
         }
     )
     ta.validate_python(regions)
+
+
+def _subject_obs_frame():
+    return gpd.GeoDataFrame(
+        {
+            "groupby_col": ["A", "B"],
+            "fixtime": pd.to_datetime(["2024-01-01", "2025-01-01"], utc=True),
+            "junk_status": [False, False],
+            "extra__subject__name": ["Test", float("nan")],
+            "geometry": [Point(0.0, 0.0), Point(100.0, 50.0)],
+        }
+    )
+
+
+def _patrol_obs_frame():
+    return gpd.GeoDataFrame(
+        {
+            "groupby_col": ["A", "B"],
+            "fixtime": pd.to_datetime(["2024-01-01", "2025-01-01"], utc=True),
+            "junk_status": [False, False],
+            "patrol_serial_number": [1234, float("nan")],
+            "geometry": [Point(0.0, 0.0), Point(100.0, 50.0)],
+        }
+    )
+
+
+def _events_frame():
+    return gpd.GeoDataFrame(
+        {
+            "id": ["A", "B"],
+            "event_type": ["Type1", "Type2"],
+            "time": pd.to_datetime(["2024-01-01", "2025-01-01"], utc=True),
+            "geometry": [Point(0.0, 0.0), Point(100.0, 50.0)],
+            "reported_by": [None, {"name": "some_subject"}],
+        }
+    )
+
+
+def _events_with_display_names_frame():
+    df = _events_frame()
+    df["event_type_display"] = ["Type One", "Type Two"]
+    return df
+
+
+def _legacy_patrol_fill(df):
+    df = _patrol_obs_optional_columns(df)
+    # Legacy serial coercion; idempotent on strings.
+    df.patrol_serial_number = df.patrol_serial_number.apply(lambda x: str(int(x) if isinstance(x, float) else str(x)))
+    return df
+
+
+_STRICT_TYPES = pytest.mark.parametrize(
+    "alias, base_schema, strict_schema, fill, frame_factory",
+    [
+        (
+            SubjectGroupObservationsGDF,
+            RelocationsGDFSchema,
+            StrictSubjectGroupObservationsGDFSchema,
+            _subject_group_obs_optional_columns,
+            _subject_obs_frame,
+        ),
+        (
+            PatrolObservationsGDF,
+            RelocationsGDFSchema,
+            StrictPatrolObservationsGDFSchema,
+            _legacy_patrol_fill,
+            _patrol_obs_frame,
+        ),
+        (EventGDF, EventGDFSchema, StrictEventsGDFSchema, _events_optional_columns, _events_frame),
+        (
+            EventsWithDisplayNamesGDF,
+            EventsWithDisplayNamesGDFSchema,
+            StrictEventsGDFSchema,
+            _events_optional_columns,
+            _events_with_display_names_frame,
+        ),
+    ],
+    ids=["subject_group_obs", "patrol_obs", "events", "events_with_display_names"],
+)
+
+
+@_STRICT_TYPES
+def test_validation_leaves_caller_unchanged(alias, base_schema, strict_schema, fill, frame_factory):
+    df = frame_factory()
+    snapshot = df.copy(deep=True)
+    TypeAdapter(alias).validate_python(df)
+    pd.testing.assert_frame_equal(df, snapshot)
+
+
+@_STRICT_TYPES
+def test_validation_matches_legacy_two_pass(alias, base_schema, strict_schema, fill, frame_factory):
+    legacy = strict_schema.validate(fill(base_schema.validate(frame_factory())))
+    pd.testing.assert_frame_equal(TypeAdapter(alias).validate_python(frame_factory()), legacy)
+
+
+@_STRICT_TYPES
+def test_validation_runs_one_pandera_pass(alias, base_schema, strict_schema, fill, frame_factory, mocker):
+    ta = TypeAdapter(alias)
+    spy = mocker.spy(pandera.api.pandas.container.DataFrameSchema, "validate")
+    ta.validate_python(frame_factory())
+    assert spy.call_count == 1
+
+
+def test_union_failed_member_does_not_leak_columns():
+    df = _subject_obs_frame()
+    df["patrol_subject"] = [1, 2]
+    snapshot = df.copy(deep=True)
+    out = TypeAdapter(PatrolObservationsGDF | SubjectGroupObservationsGDF).validate_python(df)
+    for col in ["patrol_type__value", "patrol_status", "patrol_serial_number"]:
+        assert col not in out
+        assert col not in df
+    pd.testing.assert_frame_equal(df, snapshot)
+
+
+def test_empty_frame_falls_through_to_empty_member():
+    out = TypeAdapter(SubjectGroupObservationsGDF | EmptyDataFrame).validate_python(gpd.GeoDataFrame())
+    assert out.empty
+
+
+_TIMES = ["2024-01-01", "2025-01-01"]
+
+
+@pytest.mark.parametrize(
+    "column, expected",
+    [
+        pytest.param(pd.to_datetime(_TIMES, utc=True), True, id="tz-aware"),
+        pytest.param(pd.to_datetime(_TIMES), False, id="naive"),
+        pytest.param(pd.Series(list(pd.to_datetime(_TIMES, utc=True)), dtype=object), False, id="object-of-aware"),
+        pytest.param(pd.Series(pd.to_datetime(_TIMES, utc=True)).astype("datetime64[us, UTC]"), False, id="aware-us"),
+        pytest.param(pd.Series([], dtype="datetime64[ns]"), True, id="empty-naive"),
+    ],
+)
+def test_timezone_aware_check_is_a_dtype_check(column, expected, mocker):
+    df = pd.DataFrame({"t": column})
+    spy = mocker.spy(pd.Series, "apply")
+    assert _validate_df_columns_are_timezone_aware(df, ["t"]) is expected
+    assert spy.call_count == 0

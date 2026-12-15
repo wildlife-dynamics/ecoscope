@@ -15,7 +15,7 @@ from wt_task import task
 from wt_task.skip import SkippedDependencyFallback
 
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame, AnyGeoDataFrame, EmptyDataFrame
-from ecoscope.platform.connections import EarthRangerClient, EarthRangerSource, as_backends
+from ecoscope.platform.connections import EarthRangerBackends, EarthRangerClient, EarthRangerSource, as_backends
 from ecoscope.platform.indexes import CompositeFilter
 from ecoscope.platform.jsonschema import labeled_literal_items
 from ecoscope.platform.schemas import (
@@ -59,6 +59,20 @@ def _dwh_events_enabled() -> bool:
     re-importing this module.
     """
     return os.environ.get("DWH_EVENTS_ENABLED", "true").lower() == "true"
+
+
+def _warehouse_patrol_type_values(
+    backends: EarthRangerBackends, patrol_types: str | list[str] | None
+) -> list[str] | None:
+    """Apply the ER-API patrol-type rules to a warehouse read, which takes the values as given."""
+    if not patrol_types:
+        return patrol_types  # type: ignore[return-value]
+    from ecoscope.io.earthranger_utils import select_active_patrol_type_values
+
+    selected = [patrol_types] if isinstance(patrol_types, str) else patrol_types
+    assert backends.warehouse is not None, "only called on the warehouse branches"
+    site = getattr(backends.api, "server", None) or getattr(backends.api, "service_root", None) or "EarthRanger"
+    return select_active_patrol_type_values(selected, backends.warehouse.get_patrol_types().to_pandas(), site)
 
 
 def _sort_warehouse_relocations(gdf):
@@ -563,6 +577,71 @@ def get_subjectgroup_observations(
     return cast(SubjectGroupObservationsGDF, subject_group_obs_relocs)
 
 
+def _point_from_position(position):
+    """`last_position` as the subjects API serves it (a GeoJSON feature) to a shapely point."""
+    from shapely.geometry import shape
+
+    if not isinstance(position, dict) or not position.get("geometry"):
+        return None
+    return shape(position["geometry"])
+
+
+@register(tags=["io"])
+def get_subjects_last_location(
+    client: EarthRangerSource,
+    subject_group_name: Annotated[str, Field(description="The subject group whose subjects to list.")],
+    include_inactive: Annotated[
+        bool,
+        AdvancedField(
+            default=False,
+            title="Include Inactive Subjects",
+            description="Whether or not to also list subjects marked inactive in EarthRanger",
+        ),
+    ] = False,
+) -> AnyGeoDataFrame:
+    """One row per subject in a group, with when and where it last reported.
+
+    Returns EarthRanger's subject fields as the subjects API serves them, plus:
+
+    - `subject_subtype_display`: the subtype's display name from the site's `subjectsubtypes/`
+      list; a subtype missing from it, or a failed lookup, keeps its key;
+    - `last_position_date` as a UTC timestamp;
+    - `geometry`: the latest location as a point (EPSG:4326), in place of the raw `last_position`.
+
+    EarthRanger keeps the latest location on each subject, updated from whichever device it
+    reports through, so no observations are downloaded. A subject that has never reported has
+    no time and an empty geometry. An empty group gives an empty frame. Workflows pick and
+    order the columns they need, e.g. with `map_columns`.
+    """
+    import geopandas as gpd  # type: ignore[import-untyped]
+
+    client = as_backends(client)
+    api = client.api
+    try:
+        subjects = api.get_subjects(subject_group_name=subject_group_name, include_inactive=include_inactive)
+    except KeyError as e:
+        raise ValueError(f"Subject group '{subject_group_name}' was not found in EarthRanger.") from e
+
+    if subjects.empty:
+        return cast(AnyGeoDataFrame, gpd.GeoDataFrame(geometry=gpd.GeoSeries([], crs=4326)))
+
+    try:
+        subtypes = api.get_subject_subtypes()
+        display = dict(zip(subtypes["value"], subtypes["display"]))
+    except Exception:  # display names only: any failure keeps the subtype keys
+        logger.warning("Could not read subject subtypes from EarthRanger; showing subtype keys.")
+        display = {}
+
+    # A field EarthRanger leaves out comes back empty rather than failing the run.
+    needed = ["subject_subtype", "last_position_date", "last_position"]
+    subjects = subjects.reindex(columns=[*subjects.columns, *(c for c in needed if c not in subjects.columns)])
+    out = subjects.drop(columns="last_position")
+    out["subject_subtype_display"] = out["subject_subtype"].map(lambda k: display.get(k, k))
+    out["last_position_date"] = pd.to_datetime(out["last_position_date"], utc=True, errors="coerce")
+    geometry = gpd.GeoSeries(subjects["last_position"].map(_point_from_position), crs=4326)
+    return cast(AnyGeoDataFrame, gpd.GeoDataFrame(out, geometry=geometry))
+
+
 @register(tags=["io"])
 def get_patrol_observations(
     client: EarthRangerSource,
@@ -587,7 +666,7 @@ def get_patrol_observations(
         table = warehouse_client.get_patrol_observations_with_patrol_filter(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
@@ -648,7 +727,7 @@ def get_patrol_events(
         table = warehouse_client.get_patrols(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,
@@ -719,6 +798,8 @@ def get_events(
     if _dwh_events_enabled() and (warehouse_client := client.warehouse):
         import geopandas as gpd  # type: ignore[import-untyped]
 
+        from ecoscope.io.earthranger_utils import drop_untyped_events
+
         # The warehouse get_events accepts event type slugs directly, so pass the
         # values straight through — no value->id round-trip via get_event_types.
         #
@@ -778,6 +859,7 @@ def get_events(
             matches_state = events_df["state"].isin(event_states)
             if not matches_state.all():
                 events_df = events_df[matches_state]
+        events_df = drop_untyped_events(events_df)
         # The warehouse serves fewer columns than the full EventColumns vocabulary.
         # Fail with a clear error (rather than a bare KeyError from the subset below)
         # if a selection names a column the warehouse cannot provide.
@@ -920,7 +1002,7 @@ def get_patrols(
         table = warehouse_client.get_patrols(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,

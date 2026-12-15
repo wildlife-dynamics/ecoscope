@@ -8,7 +8,18 @@ from pydantic import BaseModel
 
 Kind = Literal["category", "multi_category", "boolean", "text", "number", "time", "geometry", "id", "other"]
 Role = Literal[
-    "event_id", "event_type", "patrol_id", "patrol_type", "subject_id", "distance", "duration", "time_bucket"
+    "event_id",
+    "event_type",
+    "patrol_id",
+    "patrol_type",
+    "subject_id",
+    "subject_subtype",
+    "subject_name",
+    "nsd",
+    "is_night",
+    "distance",
+    "duration",
+    "time_bucket",
 ]
 Unit = Literal["m", "km", "s", "d"]
 Source = Literal["earthranger", "builtin", "step", "inferred"]
@@ -191,6 +202,15 @@ _PATROL_IDENTITY = [
     _builtin("patrol_subject_id", "id", "subject_id", label="Patrol Subject ID"),
 ]
 _SEGMENT_TIMES = [_builtin("segment_start", "time"), _builtin("segment_end", "time")]
+_TRUE_FALSE = [ColumnOption(value="true"), ColumnOption(value="false")]
+_SUBJECT_IDENTITY = [
+    _builtin("groupby_col", "id", "subject_id", label="Subject ID"),
+    _builtin("subject_name", "category", "subject_name"),
+    _builtin("subject_subtype", "category", "subject_subtype"),
+    _builtin("subject_sex", "category"),
+    _builtin("is_night", "category", "is_night", options=_TRUE_FALSE),
+    _builtin("junk_status", "category", options=_TRUE_FALSE),
+]
 _EVENT_COLUMNS = [
     _builtin("id", "id", "event_id"),
     _builtin("serial_number", "id"),
@@ -222,6 +242,21 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("heading", "number"),
         _builtin("junk_status", "boolean"),
         _builtin("groupby_col", "id"),
+    ],
+    "subject_relocations": [
+        *_SUBJECT_IDENTITY,
+        _builtin("fixtime", "time", label="Fix time"),
+        _builtin("geometry", "geometry", geometry_type="point"),
+    ],
+    "subject_trajectories": [
+        *_SUBJECT_IDENTITY,
+        *_SEGMENT_TIMES,
+        _builtin("dist_meters", "number", "distance", "m"),
+        _builtin("timespan_seconds", "number", "duration", "s"),
+        _builtin("speed_kmhr", "number"),
+        _builtin("heading", "number"),
+        _builtin("nsd", "number", "nsd", label="NSD"),
+        _builtin("geometry", "geometry", geometry_type="line"),
     ],
     "patrol_events": [_PATROL_ID, *_PATROL_IDENTITY, *_EVENT_COLUMNS],
     "events": _EVENT_COLUMNS,

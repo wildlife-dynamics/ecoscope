@@ -19,8 +19,7 @@ from unittest.mock import MagicMock
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
 import pytest
-from pandera.errors import SchemaError
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from shapely.geometry import Point
 
 from ecoscope.platform.annotations import EmptyDataFrame
@@ -194,7 +193,7 @@ class TestAdditionalColumnInResult:
             crs=4326,
         )
 
-        with pytest.raises(SchemaError, match="str_or_dict"):
+        with pytest.raises(ValidationError, match="str_or_dict"):
             _RETURN_TYPE.validate_python(gdf)
 
 
