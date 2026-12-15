@@ -25,6 +25,7 @@ from ecoscope.platform.tasks.io import (
     unpack_events_from_patrols_df,
 )
 from ecoscope.platform.tasks.io._earthranger import _dwh_events_enabled
+from tests.platform.tasks.conftest import requires_dwh_events
 
 
 def _source(api=None, warehouse=None):
@@ -35,16 +36,12 @@ def _source(api=None, warehouse=None):
     return EarthRangerBackends(api=api if api is not None else MagicMock(), warehouse=warehouse)
 
 
-@pytest.fixture
-def dwh_events_enabled(monkeypatch):
-    """Pin DWH_EVENTS_ENABLED on, regardless of the ambient environment."""
-    monkeypatch.setenv("DWH_EVENTS_ENABLED", "true")
-
-
-# Marks a test as exercising the DWH-backed event path, and pins the kill switch on
-# for it: a deployment-style DWH_EVENTS_ENABLED=false in the developer's or CI's
-# environment must not silently reroute these to the ER API and fail them.
-requires_dwh_events = pytest.mark.usefixtures("dwh_events_enabled")
+@pytest.fixture(autouse=True)
+def _patrol_types_pass_through(monkeypatch):
+    """These tests cover the read shapes; the patrol-type checks are tested in test_io_earthranger.py."""
+    monkeypatch.setattr(
+        "ecoscope.platform.tasks.io._earthranger._warehouse_patrol_type_values", lambda _backends, values: values
+    )
 
 
 def _make_events_arrow_table(

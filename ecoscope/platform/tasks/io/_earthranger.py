@@ -15,7 +15,7 @@ from wt_task import task
 from wt_task.skip import SkippedDependencyFallback
 
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame, AnyGeoDataFrame, EmptyDataFrame
-from ecoscope.platform.connections import EarthRangerClient, EarthRangerSource, as_backends
+from ecoscope.platform.connections import EarthRangerBackends, EarthRangerClient, EarthRangerSource, as_backends
 from ecoscope.platform.indexes import CompositeFilter
 from ecoscope.platform.jsonschema import labeled_literal_items
 from ecoscope.platform.schemas import (
@@ -59,6 +59,20 @@ def _dwh_events_enabled() -> bool:
     re-importing this module.
     """
     return os.environ.get("DWH_EVENTS_ENABLED", "true").lower() == "true"
+
+
+def _warehouse_patrol_type_values(
+    backends: EarthRangerBackends, patrol_types: str | list[str] | None
+) -> list[str] | None:
+    """Apply the ER-API patrol-type rules to a warehouse read, which takes the values as given."""
+    if not patrol_types:
+        return patrol_types  # type: ignore[return-value]
+    from ecoscope.io.earthranger_utils import select_active_patrol_type_values
+
+    selected = [patrol_types] if isinstance(patrol_types, str) else patrol_types
+    assert backends.warehouse is not None, "only called on the warehouse branches"
+    site = getattr(backends.api, "server", None) or getattr(backends.api, "service_root", None) or "EarthRanger"
+    return select_active_patrol_type_values(selected, backends.warehouse.get_patrol_types().to_pandas(), site)
 
 
 def _sort_warehouse_relocations(gdf):
@@ -652,7 +666,7 @@ def get_patrol_observations(
         table = warehouse_client.get_patrol_observations_with_patrol_filter(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             include_patrol_details=include_patrol_details,
             sub_page_size=sub_page_size,
@@ -713,7 +727,7 @@ def get_patrol_events(
         table = warehouse_client.get_patrols(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,
@@ -985,7 +999,7 @@ def get_patrols(
         table = warehouse_client.get_patrols(
             since=time_range.since.isoformat(),
             until=time_range.until.isoformat(),
-            patrol_type_value=patrol_types,
+            patrol_type_value=_warehouse_patrol_type_values(client, patrol_types),
             status=status,
             sub_page_size=sub_page_size,
             patrols_overlap_daterange=patrols_overlap_daterange,
