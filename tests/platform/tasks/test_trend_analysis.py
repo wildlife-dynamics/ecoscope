@@ -2,8 +2,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from pydantic import TypeAdapter
+from wt_registry.jsonschema import jsonschema_from_task_func
 
 from ecoscope.platform.tasks.analysis._trend_analysis import (
+    AddInterceptSettings,
     GammFamilySettings,
     GammMcmcSettings,
     GammSplineSettings,
@@ -29,9 +31,39 @@ def linear_dataframe():
 
 
 def test_set_trend_model_default():
-    model = set_trend_model(GamTrendModel())
+    model = set_trend_model()
     assert isinstance(model, GamTrendModel)
-    assert model.model == "gam"
+    assert model == GamTrendModel()
+
+
+def test_set_trend_model_builds_the_chosen_model_from_its_own_settings():
+    intercept = AddInterceptSettings(add_intercept=False)
+    family = GammFamilySettings(family="poisson")
+    spline = GammSplineSettings(degree_of_freedom=5)
+    mcmc = GammMcmcSettings(draws=100)
+    kwargs = dict(intercept_settings=intercept, family_settings=family, spline_settings=spline, mcmc_settings=mcmc)
+
+    linear = set_trend_model("linear", **kwargs)
+    assert linear == LinearTrendModel(intercept_settings=intercept)
+
+    gam = set_trend_model("gam", **kwargs)
+    assert gam == GamTrendModel(family_settings=family, spline_settings=spline, mcmc_settings=mcmc)
+
+    gamm = set_trend_model("gamm", **kwargs)
+    assert gamm == GammTrendModel(family_settings=family, spline_settings=spline, mcmc_settings=mcmc)
+    assert is_gamm_trend_model(gamm)
+
+
+def test_set_trend_model_schema_puts_settings_under_advanced():
+    """ecoscope-web only reads `ecoscope:advanced` on a task's top-level
+    fields, so the model choice stays in the main form and each settings
+    group is flagged advanced on its own."""
+    props = jsonschema_from_task_func(set_trend_model)["properties"]
+    assert "ecoscope:advanced" not in props["model"]
+    assert props["model"]["default"] == "gam"
+    assert [o["const"] for o in props["model"]["oneOf"]] == ["linear", "gam", "gamm"]
+    for name in ("intercept_settings", "family_settings", "spline_settings", "mcmc_settings"):
+        assert props[name]["ecoscope:advanced"] is True, name
 
 
 def test_trend_model_discriminated_union_validates_by_model_field():

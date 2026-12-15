@@ -10,8 +10,8 @@ from wt_registry import register
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame, CacheableModel
 
 
-def _advanced_titled_enum(*options: tuple[str, str]):
-    """Field-level json_schema_extra: mark advanced and swap a Literal's bare
+def _advanced_titled_enum(*options: tuple[str, str], advanced: bool = True):
+    """Field-level json_schema_extra: mark advanced (unless `advanced=False`) and swap a Literal's bare
     enum for labeled options - same technique as `_unit.labeled_units`, but
     `AdvancedField` can't take a callable (it merges json_schema_extra via
     `|`, which only works for dicts), so this sets `ecoscope:advanced`
@@ -21,7 +21,8 @@ def _advanced_titled_enum(*options: tuple[str, str]):
     def apply(schema: dict) -> None:
         schema.pop("enum", None)
         schema["oneOf"] = [{"const": value, "title": title} for value, title in options]
-        schema["ecoscope:advanced"] = True
+        if advanced:
+            schema["ecoscope:advanced"] = True
 
     return apply
 
@@ -272,15 +273,6 @@ _TREND_MODEL_TYPES: dict[str, type[BaseModel]] = {
     "gamm": GammTrendModel,
 }
 
-# RJSF's MultiSchemaField only expands a partial default (e.g. {"model": "gam"})
-# into its full set of nested field defaults inside onOptionChange - i.e. only
-# when the user actually interacts with the dropdown. On first form load, the
-# literal default below is used as-is, with no such expansion. So this must be
-# the FULLY expanded dict (every nested settings field included), or every
-# advanced field under the default-selected model renders empty until the user
-# touches the dropdown at least once.
-_DEFAULT_TREND_MODEL: dict = GamTrendModel().model_dump()
-
 
 def _build_regressor(model: TrendModel):
     from ecoscope.analysis.trend_analysis import (  # type: ignore[import-untyped]
@@ -328,11 +320,47 @@ def _prepare_xy(dataframe: pd.DataFrame, time_column: str, value_column: str) ->
     return X, y
 
 
+# Model choice and each settings group are separate top-level params (not one
+# TrendModel union param) because ecoscope-web only honours `ecoscope:advanced`
+# on a task's top-level fields - this keeps "Model" in the main form and puts
+# every fitting setting under Advanced Configurations. Settings that don't
+# apply to the chosen model are ignored.
 @register()
 def set_trend_model(
-    model: Annotated[TrendModel, Field(title="Trend Model", default=_DEFAULT_TREND_MODEL)],
+    model: Annotated[
+        Literal["linear", "gam", "gamm"],
+        Field(
+            default="gam",
+            title="Model",
+            json_schema_extra=_advanced_titled_enum(
+                ("linear", "Linear Regression"),
+                ("gam", "Generalized Additive Model (GAM)"),
+                ("gamm", "Generalized Additive Mixed Model (GAMM)"),
+                advanced=False,
+            ),
+        ),
+    ] = "gam",
+    intercept_settings: Annotated[
+        AddInterceptSettings,
+        AdvancedField(AddInterceptSettings(), title="Add Intercept (Linear only)"),
+    ] = AddInterceptSettings(),
+    family_settings: Annotated[
+        GammFamilySettings,
+        AdvancedField(GammFamilySettings(), title="Distribution Family (GAM/GAMM only)"),
+    ] = GammFamilySettings(),
+    spline_settings: Annotated[
+        GammSplineSettings,
+        AdvancedField(GammSplineSettings(), title="Spline Shape (GAM/GAMM only)"),
+    ] = GammSplineSettings(),
+    mcmc_settings: Annotated[
+        GammMcmcSettings,
+        AdvancedField(GammMcmcSettings(), title="MCMC Sampling (GAM/GAMM only)"),
+    ] = GammMcmcSettings(),
 ) -> TrendModel:
-    return model
+    if model == "linear":
+        return LinearTrendModel(intercept_settings=intercept_settings)
+    model_cls = GammTrendModel if model == "gamm" else GamTrendModel
+    return model_cls(family_settings=family_settings, spline_settings=spline_settings, mcmc_settings=mcmc_settings)
 
 
 @register()
