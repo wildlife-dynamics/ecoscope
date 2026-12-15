@@ -798,6 +798,8 @@ def get_events(
     if _dwh_events_enabled() and (warehouse_client := client.warehouse):
         import geopandas as gpd  # type: ignore[import-untyped]
 
+        from ecoscope.io.earthranger_utils import drop_untyped_events
+
         # The warehouse get_events accepts event type slugs directly, so pass the
         # values straight through — no value->id round-trip via get_event_types.
         #
@@ -857,6 +859,7 @@ def get_events(
             matches_state = events_df["state"].isin(event_states)
             if not matches_state.all():
                 events_df = events_df[matches_state]
+        events_df = drop_untyped_events(events_df)
         # The warehouse serves fewer columns than the full EventColumns vocabulary.
         # Fail with a clear error (rather than a bare KeyError from the subset below)
         # if a selection names a column the warehouse cannot provide.
