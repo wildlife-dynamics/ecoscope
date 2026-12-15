@@ -40,7 +40,13 @@ def _fallback_to_empty_list(obj: Path | list[Path] | list[SkipSentinel] | SkipSe
     return cast(Path | list[Path], obj)
 
 
-@register()
+@register(
+    deprecated=True,
+    deprecation_message=(
+        "The iframe path for maps is deprecated. Use draw_map(output_type='json') with "
+        "create_map_v2_widget_single_view to render maps with the native map widget."
+    ),
+)
 def create_map_widget_single_view(
     title: Annotated[str, Field(description="The title of the widget")],
     data: Annotated[
