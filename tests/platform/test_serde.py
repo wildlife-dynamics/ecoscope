@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -201,3 +203,9 @@ def test_get_path_gs_retries_after_failed_lookup(gs_default_auth) -> None:
 
     assert write_path.client is serde._gs_client()
     assert calls == [1, 1]
+
+
+def test_imports_without_register_at_fork() -> None:
+    # Mimic Windows, which has neither; a fresh interpreter keeps the deletion out of this one.
+    code = "import os; del os.fork, os.register_at_fork; import ecoscope.platform.serde"
+    subprocess.run([sys.executable, "-c", code], check=True)
