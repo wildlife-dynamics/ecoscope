@@ -448,6 +448,33 @@ def test_legends_are_combined_across_layers(gdf_with_points):
     assert "Polygon Legend" in map_html
 
 
+def test_legends_with_the_same_title_are_merged(gdf_with_points):
+    polys = gpd.read_file(os.path.join(TEST_DATA_DIR, "test_poly.geojson"))
+    points = create_scatterplot_layer(
+        geodataframe=gdf_with_points,
+        layer_style=ScatterplotLayerStyle(get_radius=500, get_fill_color="color"),
+        legend=LegendSegment(
+            title="Event Type",
+            values=[LegendValue(label="Fire", color="#FF0000"), LegendValue(label="Snare", color="#00FF00")],
+        ),
+    )
+    polygons = create_polygon_layer_pydeck(
+        geodataframe=polys,
+        layer_style=PolygonLayerStyle(get_fill_color=[255, 0, 0]),
+        legend=LegendSegment(
+            title="Event Type",
+            values=[LegendValue(label="Fire", color="#FF0000"), LegendValue(label="Fence", color="#0000FF")],
+        ),
+    )
+
+    spec = draw_map(geo_layers=[points, polygons], output_type="json").model_dump()
+
+    (legend,) = [w for w in spec["widgets"] if w["@@type"] == "LegendWidget"]
+    (segment,) = legend["legendValues"]
+    assert segment["title"] == "Event Type"
+    assert [v["label"] for v in segment["values"]] == ["Fire", "Snare", "Fence"]
+
+
 def test_legend_style_format_title_display_name():
     style = LegendStyle()
     formatted = LegendStyle(format_title=True)
