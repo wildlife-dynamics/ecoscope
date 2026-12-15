@@ -24,6 +24,36 @@ def clean_kwargs(addl_kwargs: dict | None = None, **kwargs) -> dict:
     return {k: v for k, v in {**addl_kwargs, **kwargs}.items() if v is not None}
 
 
+def select_active_patrol_type_values(selected: list[str], patrol_types: pd.DataFrame, site: str) -> list[str]:
+    """Keep the selected patrol-type values that exist and are active; `[]` is the caller's "all active"."""
+    selected = list(dict.fromkeys(selected))
+    known: dict = {}
+    if "value" in patrol_types.columns:
+        # A missing or null is_active (older servers, sparse warehouse rows) counts as active, as it did before.
+        active = patrol_types.get("is_active", pd.Series(True, index=patrol_types.index))
+        active = active.astype(object).where(active.notna(), True).astype(bool)
+        known = dict(zip(patrol_types["value"], active))
+
+    unknown = [v for v in selected if v not in known]
+    if unknown:
+        raise ValueError(
+            f"Patrol type(s) {', '.join(map(repr, unknown))} were not found on {site}. "
+            "Re-select patrol types in your workflow."
+        )
+
+    kept = [v for v in selected if known[v]]
+    dropped = [v for v in selected if not known[v]]
+    if not kept:
+        # Never fall through as []: that means all active types.
+        raise ValueError(
+            f"None of the selected patrol types are still active on {site}: {', '.join(map(repr, dropped))}. "
+            "Re-select patrol types in your workflow."
+        )
+    if dropped:
+        logger.warning("Skipping inactive patrol type(s) on %s: %s", site, ", ".join(map(repr, dropped)))
+    return kept
+
+
 def normalize_column(df: pd.DataFrame, col: str, sort_columns: bool = False) -> None:
     normalized = pd.json_normalize(df.pop(col).to_list(), sep="__").add_prefix(f"{col}__")
 
@@ -183,6 +213,20 @@ def geometry_from_event_geojson(
     return df
 
 
+def drop_untyped_events(events_df: pd.DataFrame) -> pd.DataFrame:
+    """Drop events with no event type, logging how many.
+
+    The warehouse leaves event_type null when an event's type didn't resolve at
+    ingestion; one such row would otherwise fail event schema validation for the
+    whole frame.
+    """
+    untyped = events_df["event_type"].isna()
+    if untyped.any():
+        logger.warning("Dropping %d event(s) with no event type", untyped.sum())
+        events_df = events_df[~untyped]
+    return events_df
+
+
 def unpack_events_from_patrols_df(
     patrols_df: pd.DataFrame,
     event_type: list[str] | None = None,
@@ -215,7 +259,7 @@ def unpack_events_from_patrols_df(
     events_df["time"] = events_df["geojson"].apply(
         lambda x: x.get("properties", {}).get("datetime") if isinstance(x, dict) else None
     )
-    events_df = events_df.dropna(subset="time").reset_index()
+    events_df = drop_untyped_events(events_df.dropna(subset="time")).reset_index()
     events_df = clean_time_cols(events_df)
 
     return gpd.GeoDataFrame(events_df, geometry="geometry", crs=4326)

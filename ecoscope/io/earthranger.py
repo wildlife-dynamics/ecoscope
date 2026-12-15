@@ -12,7 +12,12 @@ import numpy as np
 import pandas as pd
 import pytz
 import requests
-from erclient.client import ERClient, ERClientException, ERClientNotFound  # type: ignore[import-untyped]
+from erclient.client import (  # type: ignore[import-untyped]
+    ERClient,
+    ERClientException,
+    ERClientNotFound,
+    ERClientPermissionDenied,
+)
 from tqdm.auto import tqdm
 
 from ecoscope.base.utils import BoundingBox
@@ -22,6 +27,7 @@ from ecoscope.io.earthranger_utils import (
     format_iso_time,
     geometry_from_event_geojson,
     pack_columns,
+    select_active_patrol_type_values,
     to_gdf,
     to_hex,
     unpack_events_from_patrols_df,
@@ -45,6 +51,14 @@ ApiVersionSelection = Literal["v1", "v2", "both"]
 AppendCategorySelection = Literal["duplicates", "always", "never"]
 
 SAFE_QUERY_PARAM_LIST_SIZE = 50
+
+
+class SubjectObservationsForbidden(ERClientPermissionDenied):
+    """EarthRanger refused the observations of every requested subject."""
+
+    def __init__(self, reason: str, subject_ids: list[str]):
+        super().__init__(reason)
+        self.subject_ids = subject_ids
 
 
 class EarthRangerIO(ERClient):
@@ -204,18 +218,22 @@ class EarthRangerIO(ERClient):
         assert params.get("subject_group") is None or params.get("group_name") is None
 
         if params.get("group_name") is not None:
+            group_name = params.pop("group_name")
             try:
                 params["subject_group"] = self._get(
                     "subjectgroups/",
                     params={
-                        "group_name": params.pop("group_name"),
+                        "group_name": group_name,
                         "include_inactive": True,
                         "include_hidden": True,
                         "flat": True,
                     },
                 )[0]["id"]
-            except IndexError:
-                raise KeyError("`group_name` not found")
+            except IndexError as e:
+                raise ValueError(
+                    f"Subject group {group_name!r} not found in EarthRanger, or not visible to this user. "
+                    "It may have been renamed or deleted; re-select it in the workflow."
+                ) from e
 
         if params.get("id") is not None:
             params["id"] = str(params.get("id")).split(",")
@@ -303,6 +321,7 @@ class EarthRangerIO(ERClient):
         include_details: bool | None = None,
         created_after: str | None = None,
         sub_page_size: int | None = None,
+        subject_labels: dict[str, str] | None = None,
         **addl_kwargs,
     ) -> gpd.GeoDataFrame:
         """
@@ -328,6 +347,8 @@ class EarthRangerIO(ERClient):
         created_after: get observations created (saved in EarthRanger) after this ISO8061 date, include timezone
         sub_page_size: int | None
             Optionally set a specific sub_page_size for this request, instead of using the client default
+        subject_labels: dict[str, str] | None
+            Subject id to display name, used to name subjects skipped because EarthRanger refused them
         Returns
         -------
         observations : gpd.GeoDataFrame
@@ -351,21 +372,37 @@ class EarthRangerIO(ERClient):
             id_name, ids = "subjectsource_id", subjectsource_ids
 
         observations = []
+        refused: list[str] = []
+        last_refusal: ERClientPermissionDenied | None = None
         pbar = tqdm([ids] if isinstance(ids, str) else ids)
 
         for _id in pbar:
             params[id_name] = _id
             pbar.set_description(f"Downloading Observations for {id_name}={_id}")
-            dataframe = pd.DataFrame(
-                self.get_objects_multithreaded(
-                    object="observations/",
-                    threads=self.tcp_limit,
-                    page_size=sub_page_size or self.sub_page_size,
-                    **params,
+            try:
+                # the generator raises while being consumed, so the DataFrame build must sit inside the try
+                dataframe = pd.DataFrame(
+                    self.get_objects_multithreaded(
+                        object="observations/",
+                        threads=self.tcp_limit,
+                        page_size=sub_page_size or self.sub_page_size,
+                        **params,
+                    )
                 )
-            )
+            except ERClientPermissionDenied as exc:
+                if id_name != "subject_id":
+                    raise
+                refused.append(_id)
+                last_refusal = exc
+                label = (subject_labels or {}).get(_id)
+                subject = f"{label!r} ({_id})" if isinstance(label, str) and label else _id
+                warnings.warn(f"Skipping subject {subject}: EarthRanger refused its observations ({exc}).")
+                continue
             dataframe[id_name] = _id
             observations.append(dataframe)
+
+        if last_refusal is not None and not observations:
+            raise SubjectObservationsForbidden(str(last_refusal), refused) from last_refusal
 
         observations_df = pd.concat(observations)
         if observations_df.empty:
@@ -440,6 +477,8 @@ class EarthRangerIO(ERClient):
     ) -> Relocations | gpd.GeoDataFrame:
         """
         Get observations for each listed subject and create a `Relocations` object.
+        A subject whose observations EarthRanger refuses is skipped with a warning; if it refuses every subject,
+        raises `SubjectObservationsForbidden`.
         Parameters
         ----------
         subject_ids : str or list[str] or pd.DataFrame
@@ -464,6 +503,8 @@ class EarthRangerIO(ERClient):
         if isinstance(subject_ids, str):
             subject_ids = [subject_ids]
         elif isinstance(subject_ids, pd.DataFrame):
+            if "name" in subject_ids.columns:
+                kwargs["subject_labels"] = dict(zip(subject_ids["id"], subject_ids["name"]))
             subject_ids = subject_ids.id.tolist()
         elif not isinstance(subject_ids, list):
             raise ValueError(f"subject_ids must be either a str or list[str] or pd.DataFrame, not {type(subject_ids)}")
@@ -572,6 +613,8 @@ class EarthRangerIO(ERClient):
         **kwargs,
     ) -> Relocations | gpd.GeoDataFrame:
         """
+        Subjects whose observations EarthRanger refuses are skipped with a warning; if it refuses every subject in
+        the group, raises a ValueError naming the group.
         Parameters
         ----------
         subject_group_id : str
@@ -605,7 +648,14 @@ class EarthRangerIO(ERClient):
         if subjects.empty:
             return subjects
 
-        return self.get_subject_observations(subjects, sub_page_size=sub_page_size, **kwargs)
+        try:
+            return self.get_subject_observations(subjects, sub_page_size=sub_page_size, **kwargs)
+        except SubjectObservationsForbidden as exc:
+            group = subject_group_name or subject_group_id
+            raise ValueError(
+                f"EarthRanger refused the observations of every subject in subject group {group!r}. "
+                "The EarthRanger user for this data source needs permission to view its subjects' observations."
+            ) from exc
 
     def get_event_types(
         self, include_inactive: bool = False, api_version: ApiVersionSelection = "both", **addl_kwargs
@@ -979,6 +1029,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
@@ -1015,19 +1067,19 @@ class EarthRangerIO(ERClient):
             filter["date_range"]["upper"] = format_iso_time(until)
         if patrol_type is not None:
             filter["patrol_type"] = params["patrol_type"]
-        if patrol_type_value_list is not None:
+        if patrol_type_value_list:
+            # Inactive types are looked up too, so a deactivated selection is told apart from an unknown one.
+            patrol_types = self.get_patrol_types(include_inactive=True)
+            kept = select_active_patrol_type_values(
+                patrol_type_value_list, patrol_types, getattr(self, "server", None) or self.service_root
+            )
+            filter["patrol_type"] = patrol_types[patrol_types["value"].isin(kept)].index.tolist()
+            params["patrol_type_value"] = kept
+        elif patrol_type_value_list is not None:
             patrol_types = self.get_patrol_types(include_inactive=False)
             if patrol_types.empty:
                 raise ValueError("EarthRanger returned no active patrol types to filter on")
-            if patrol_type_value_list:
-                matching_rows = patrol_types[patrol_types["value"].isin(patrol_type_value_list)]
-                missing_values = set(patrol_type_value_list) - set(matching_rows["value"])
-                if missing_values:
-                    raise ValueError(f"Failed to find IDs for values: {missing_values}")
-
-                filter["patrol_type"] = matching_rows.index.tolist()
-            else:
-                filter["patrol_type"] = patrol_types.index.tolist()
+            filter["patrol_type"] = patrol_types.index.tolist()
         if filter.get("date_range", False):
             filter["patrols_overlap_daterange"] = patrols_overlap_daterange
 
@@ -1073,6 +1125,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
@@ -1173,6 +1227,8 @@ class EarthRangerIO(ERClient):
             Mutually exclusive with patrol_type_value
         patrol_type_value:
             A patrol type value or a list of patrol type values
+            Selected values that are inactive are skipped with a warning; a ValueError is raised if
+            a value is unknown or none of them are still active
             An empty list is treated as all active patrol types, enumerated from `get_patrol_types`;
             a ValueError is raised if the site has no active patrol types
             None applies no patrol type filter
