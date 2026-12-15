@@ -17,6 +17,8 @@ from ._ecoplot import (
     draw_pie_chart,
     draw_time_series_bar_chart,
 )
+from ._general_chart import draw_general_chart, draw_general_pie_chart
+from ._map_layers import MapLayer, create_map_layers
 from ._map_utils import persist_geoarrow_for_pydeck, set_base_maps, set_layer_opacity
 from ._output_files import OutputFiles, gather_output_files
 from ._pydeck import (
@@ -75,6 +77,10 @@ __all__ = [
     "draw_time_series_bar_chart",
     "draw_chart",
     "ChartFigure",
+    "draw_general_chart",
+    "draw_general_pie_chart",
+    "MapLayer",
+    "create_map_layers",
     "OutputFiles",
     "gather_output_files",
     "draw_table",

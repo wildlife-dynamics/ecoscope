@@ -1,0 +1,255 @@
+from typing import Annotated, Literal
+
+import pandas as pd
+from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
+from wt_registry import register
+
+from ecoscope.platform.annotations import DataFrame, JsonSerializableDataFrameModel
+from ecoscope.platform.tasks.analysis._summary import StatSummaryParam, summarize_column
+from ecoscope.platform.tasks.config.set_chart import (
+    _DEFAULT_PALETTE,
+    _one_of,
+    _palette_schema,
+)
+from ecoscope.platform.tasks.results._chart import ChartFigure, _resolve_palette_colors, draw_chart
+from ecoscope.platform.tasks.results._ecoplot import (
+    BarLayoutStyle,
+    PlotlyJsonSpec,
+    PlotOutputType,
+    PlotStyle,
+    _render_figure,
+)
+from ecoscope.platform.tasks.results._map_layers import NO_VALUE_LABEL
+
+Statistic = Literal["sum", "count", "mean", "min", "max", "median", "nunique"]
+
+_STATISTIC_OPTIONS = (
+    ("sum", "Sum"),
+    ("count", "Count"),
+    ("mean", "Mean"),
+    ("min", "Min"),
+    ("max", "Max"),
+    ("median", "Median"),
+    ("nunique", "Unique count"),
+)
+_STATISTIC_TITLES = dict(_STATISTIC_OPTIONS)
+
+_TIME_INTERVAL_OPTIONS = (
+    ("none", "None"),
+    ("hour", "Hour"),
+    ("day", "Day"),
+    ("week", "Week"),
+    ("month", "Month"),
+    ("year", "Year"),
+)
+
+_SLICE_LABEL_OPTIONS = (
+    ("value", "Value"),
+    ("percent", "Percent"),
+    ("value+percent", "Value and percent"),
+)
+
+
+def _statistic_param(statistic: Statistic, dataframe: pd.DataFrame) -> StatSummaryParam:
+    if statistic == "count":
+        column = "category"
+    elif "value" in dataframe.columns:
+        column = "value"
+    else:
+        raise ValueError("Value: choose a number column, or set Statistic to Count.")
+    return StatSummaryParam(display_name=_STATISTIC_TITLES[statistic], aggregator=statistic, column=column)
+
+
+@register()
+def draw_general_chart(
+    dataframe: DataFrame[JsonSerializableDataFrameModel],
+    chart_type: Annotated[
+        Literal["bar", "line"],
+        Field(description="Draw the series as bars or as lines.", exclude=True),
+    ],
+    statistic: Annotated[
+        Statistic,
+        Field(
+            default="count",
+            title="Statistic",
+            description="How the Value column is summarized per x-axis bucket.",
+            json_schema_extra=_one_of(*_STATISTIC_OPTIONS),
+        ),
+    ] = "count",
+    time_interval: Annotated[
+        Literal["none", "hour", "day", "week", "month", "year"],
+        Field(
+            default="none",
+            title="Time Interval",
+            description="The time bucket for a time x axis. Ignored when the x axis is not a time column.",
+            json_schema_extra=_one_of(*_TIME_INTERVAL_OPTIONS),
+        ),
+    ] = "none",
+    barmode: Annotated[
+        Literal["stack", "group"],
+        Field(default="group", description="How to arrange bar series within each bucket.", exclude=True),
+    ] = "group",
+    palette: Annotated[
+        str | list[str] | SkipJsonSchema[None],
+        Field(default=None, description="Series colors.", exclude=True),
+    ] = None,
+    plot_style: Annotated[
+        PlotStyle | SkipJsonSchema[None],
+        Field(default=None, description="Additional style kwargs passed to each trace.", exclude=True),
+    ] = None,
+    layout_style: Annotated[
+        BarLayoutStyle | SkipJsonSchema[None],
+        Field(default=None, description="Additional kwargs passed to plotly.go.Figure(layout).", exclude=True),
+    ] = None,
+    output_type: Annotated[
+        PlotOutputType,
+        Field(description="Whether to return rendered HTML or a Plotly figure JSON spec.", exclude=True),
+    ] = "html",
+    widget_id: Annotated[
+        str | SkipJsonSchema[None],
+        Field(description="The id of the dashboard widget this chart belongs to.", exclude=True),
+    ] = None,
+) -> Annotated[str | PlotlyJsonSpec, Field()]:
+    """
+    Generates a bar or line chart that counts rows per x-axis bucket, or charts a chosen
+    statistic of the dataframe's value column.
+
+    The dataframe holds the columns bound to the chart's slots: `category` (the
+    x axis: a time, number or category column), and optionally `value` and `series`.
+    A `series` column splits the chart into one series per value, and rows without one
+    are drawn as a "No value" series; without the column the chart draws a single series.
+    Time settings are ignored when the x axis is not a time column.
+
+    Args:
+    dataframe (pd.DataFrame): The input dataframe.
+    chart_type (str): Draw the series as bars or as lines.
+    statistic (str): How the value column is summarized per x-axis bucket.
+    time_interval (str): The time bucket for a time x axis; "none" plots the raw values.
+    barmode (str): How to arrange bar series within each bucket.
+    palette (str | list[str]): A named matplotlib colormap or a list of colors.
+    plot_style (PlotStyle): Style arguments applied to every trace.
+    layout_style (BarLayoutStyle): Additional kwargs passed to plotly.go.Figure(layout).
+    output_type (str): Whether to return rendered HTML or a Plotly figure JSON spec.
+    widget_id (str): The id of the dashboard widget that this chart belongs to.
+
+    Returns:
+    The generated chart html as a string, or a PlotlyJsonSpec if output_type is "json"
+    """
+    is_time = pd.api.types.is_datetime64_any_dtype(dataframe["category"])
+
+    metric = _statistic_param(statistic, dataframe)
+    series_column = "series" if "series" in dataframe.columns else None
+
+    if not is_time or time_interval == "none":
+        interval = None
+    else:
+        interval = time_interval
+
+    if series_column is None:
+        # a single series: its name is the statistic, so the legend adds nothing
+        layout = layout_style.model_copy() if layout_style else BarLayoutStyle()
+        if layout.showlegend is None:
+            layout.showlegend = False
+        layout_style = layout
+    else:
+        # grouping drops nulls, which would leave rows out of the chart's totals
+        series = dataframe[series_column]
+        dataframe = dataframe.assign(series=series.astype(object).where(series.notna(), NO_VALUE_LABEL))
+
+    return draw_chart(
+        dataframe=dataframe,
+        x_axis="category",
+        figures=[ChartFigure(metric=metric, chart_type=chart_type)],
+        time_interval=interval,
+        category=series_column,
+        barmode=barmode,
+        palette=palette,
+        plot_style=plot_style,
+        layout_style=layout_style,
+        output_type=output_type,
+        widget_id=widget_id,
+        sort_categories=not is_time and not pd.api.types.is_numeric_dtype(dataframe["category"]),
+    )
+
+
+@register()
+def draw_general_pie_chart(
+    dataframe: DataFrame[JsonSerializableDataFrameModel],
+    statistic: Annotated[
+        Statistic,
+        Field(
+            default="count",
+            title="Statistic",
+            description="How the Value column is summarized per slice.",
+            json_schema_extra=_one_of(*_STATISTIC_OPTIONS),
+        ),
+    ] = "count",
+    slice_labels: Annotated[
+        Literal["value", "percent", "value+percent"],
+        Field(
+            default="value+percent",
+            title="Slice Labels",
+            description="What each slice shows.",
+            json_schema_extra=_one_of(*_SLICE_LABEL_OPTIONS),
+        ),
+    ] = "value+percent",
+    palette: Annotated[
+        str | list[str],
+        Field(
+            default=_DEFAULT_PALETTE,
+            title="Color Palette",
+            description="Slice colors: a named color map, or your own colors (e.g. #123456) cycled in slice order.",
+            json_schema_extra=_palette_schema,
+        ),
+    ] = _DEFAULT_PALETTE,
+    output_type: Annotated[
+        PlotOutputType,
+        Field(description="Whether to return rendered HTML or a Plotly figure JSON spec.", exclude=True),
+    ] = "html",
+    widget_id: Annotated[
+        str | SkipJsonSchema[None],
+        Field(description="The id of the dashboard widget this chart belongs to.", exclude=True),
+    ] = None,
+) -> Annotated[str | PlotlyJsonSpec, Field()]:
+    """
+    Generates a pie chart with one slice per category, holding its row count or a chosen
+    statistic of the value column.
+
+    The dataframe holds the columns bound to the chart's slots: `category` and
+    optionally `value`. Rows without a category are dropped.
+
+    Args:
+    dataframe (pd.DataFrame): The input dataframe.
+    statistic (str): How the value column is summarized per slice.
+    slice_labels (str): Whether slices show their value, their percentage, or both.
+    palette (str | list[str]): A named matplotlib colormap or a list of colors.
+    output_type (str): Whether to return rendered HTML or a Plotly figure JSON spec.
+    widget_id (str): The id of the dashboard widget that this chart belongs to.
+
+    Returns:
+    The generated chart html as a string, or a PlotlyJsonSpec if output_type is "json"
+    """
+    from ecoscope.plotting import pie_chart
+
+    metric = _statistic_param(statistic, dataframe)
+    dataframe = dataframe.loc[dataframe["category"].notna()]
+    groups = sorted(dataframe.groupby("category"), key=lambda group: str(group[0]))
+    slices = pd.DataFrame(
+        {
+            "label": [str(category) for category, _ in groups],
+            "value": [summarize_column(group, metric) for _, group in groups],
+        }
+    )
+
+    colors = _resolve_palette_colors(palette, len(slices))
+    plot = pie_chart(
+        data=slices,
+        value_column="value",
+        label_column="label",
+        style_kwargs={
+            "textinfo": slice_labels,
+            "marker_colors": [colors[i % len(colors)] for i in range(len(slices))] if colors else None,
+        },
+    )
+    return _render_figure(plot, output_type, widget_id)

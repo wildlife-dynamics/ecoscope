@@ -188,6 +188,10 @@ def draw_chart(
             exclude=True,
         ),
     ] = None,
+    sort_categories: Annotated[
+        bool,
+        Field(description="Draw a category x axis in sorted order, whichever series has which bucket.", exclude=True),
+    ] = False,
 ) -> Annotated[str | PlotlyJsonSpec, Field()]:
     """
     Generates a chart of summary metrics, mixing bar and line figures freely.
@@ -219,6 +223,7 @@ def draw_chart(
     layout_style (LayoutStyle): Additional kwargs passed to plotly.go.Figure(layout).
     widget_id (str): The id of the dashboard widget that this tile layer belongs to.
         If set this MUST match the widget title as defined downstream in create_widget tasks
+    sort_categories (bool): Order a category x axis by sorted category, not by first appearance across series.
 
     Returns:
     The generated chart html as a string, or a PlotlyJsonSpec if output_type is "json"
@@ -260,6 +265,8 @@ def draw_chart(
     # plotly hides the legend on single-trace figures; the series name is the
     # only place the metric is identified.
     layout_kws.setdefault("showlegend", True)
+    if sort_categories:
+        layout_kws.setdefault("xaxis_categoryorder", "category ascending")
 
     bar_style = plot_style.model_dump(exclude_none=True)
     # bar-only styling (period widths, bar value labels) does not apply to lines

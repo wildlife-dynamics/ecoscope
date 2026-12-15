@@ -17,19 +17,22 @@ def _transform(transformer: str, **kws: str) -> dict[str, Any]:
 
 def column_slot(
     slot: str,
-    kind: Kind,
+    kind: Kind | list[Kind],
     *,
     role: Role | None = None,
     geometry_type: GeometryType | None = None,
     unit: Unit | None = None,
     default: str | None = None,
     optional: bool = False,
+    choice_only: bool = False,
     label: str | None = None,
+    description: str | None = None,
 ) -> Any:
     """The field of a columns model that holds the column chosen for one slot.
 
-    `slot` is the field's own name. The field's title is the slot's label, and the slot
-    itself is kept in the field's schema, for `slots_of` to read back.
+    `slot` is the field's own name. The field's title is the slot's label, its
+    description is `description`, and the slot itself is kept in the field's schema,
+    for `slots_of` to read back.
     """
     definition = ColumnSlot(
         slot=slot,
@@ -39,11 +42,13 @@ def column_slot(
         unit=unit,
         default=default,
         optional=optional,
+        choice_only=choice_only,
         label=label,
     )
     return Field(
         default=None,
         title=definition.label,
+        description=description,
         json_schema_extra={
             **_transform("StudioColumnResolver", depends_on_relative="../table"),
             COLUMN_SLOT_KEYWORD: definition.model_dump(mode="json", exclude_defaults=True),
@@ -71,6 +76,63 @@ class CategoryValueColumns(SlotColumns):
 
 class CategoryValueTable(DataSetTable):
     columns: CategoryValueColumns = Field(default_factory=CategoryValueColumns, title="Columns")
+
+
+_CHART_COLUMNS_HELP = "Choose the columns the chart reads from the table."
+_X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
+_VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+
+
+def _value_slot() -> Any:
+    return column_slot("value", "number", optional=True, choice_only=True, label="Value", description=_VALUE_HELP)
+
+
+def _series_slot(mark: str) -> Any:
+    return column_slot(
+        "series",
+        "category",
+        optional=True,
+        choice_only=True,
+        label="Series",
+        description=f"Optional. A category column that splits the chart into one {mark} per value.",
+    )
+
+
+class BarChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", ["category", "time", "number"], label="X axis", description=_X_AXIS_HELP
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
+    series: str | SkipJsonSchema[None] = _series_slot("bar")
+
+
+class BarChartTable(DataSetTable):
+    columns: BarChartColumns = Field(default_factory=BarChartColumns, title="Columns", description=_CHART_COLUMNS_HELP)
+
+
+class LineChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", ["time", "category", "number"], label="X axis", description=_X_AXIS_HELP
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
+    series: str | SkipJsonSchema[None] = _series_slot("line")
+
+
+class LineChartTable(DataSetTable):
+    columns: LineChartColumns = Field(
+        default_factory=LineChartColumns, title="Columns", description=_CHART_COLUMNS_HELP
+    )
+
+
+class PieChartColumns(SlotColumns):
+    category: str | SkipJsonSchema[None] = column_slot(
+        "category", "category", label="Category", description="The category column that gives the pie its slices."
+    )
+    value: str | SkipJsonSchema[None] = _value_slot()
+
+
+class PieChartTable(DataSetTable):
+    columns: PieChartColumns = Field(default_factory=PieChartColumns, title="Columns", description=_CHART_COLUMNS_HELP)
 
 
 class PatrolTracksColumns(SlotColumns):
@@ -215,6 +277,24 @@ class SpatialFeatureGroupsColumns(SlotColumns):
 
 class SpatialFeatureGroupsTable(DataSetTable):
     columns: SpatialFeatureGroupsColumns = Field(default_factory=SpatialFeatureGroupsColumns, title="Columns")
+
+
+class MapLayerColumns(SlotColumns):
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
+    color_by: str | SkipJsonSchema[None] = column_slot(
+        "color_by",
+        "category",
+        optional=True,
+        choice_only=True,
+        label="Colour by",
+        description="Optional. A category column that colours the layer by its values.",
+    )
+
+
+class MapLayerTable(DataSetTable):
+    """A table with a geometry column of any type, drawn as one layer of a map."""
+
+    columns: MapLayerColumns = Field(default_factory=MapLayerColumns, title="Columns")
 
 
 def slots_of(model: type[DataSetTable]) -> list[ColumnSlot]:

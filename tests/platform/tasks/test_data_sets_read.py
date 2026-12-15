@@ -10,27 +10,33 @@ from wt_registry.jsonschema import jsonschema_from_task_func
 from ecoscope.platform.column_slots import ColumnSlot
 from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import (
+    BarChartTable,
     CategoryValueTable,
     DataSetTable,
     EventsTable,
+    LineChartTable,
     PatrolEventsTable,
     PatrolLegsTable,
     PatrolTracksTable,
     PatrolTrajectoriesTable,
+    PieChartTable,
     SpatialFeatureGroupsTable,
     SubjectDayNightTable,
     SubjectNsdTable,
     SubjectRelocationsTable,
     SubjectTrajectoriesTable,
     gather_data_sets,
+    read_bar_chart_table,
     read_category_value_table,
     read_data_set_manifest,
     read_data_set_table,
     read_events_table,
+    read_line_chart_table,
     read_patrol_events_table,
     read_patrol_legs_table,
     read_patrol_tracks_table,
     read_patrol_trajectories_table,
+    read_pie_chart_table,
     read_spatial_feature_groups_table,
     read_subject_day_night_table,
     read_subject_nsd_table,
@@ -577,6 +583,7 @@ def test_a_patrol_read_fills_its_slots_from_their_defaults(roots, patrol_legs_df
 
 
 TRANSFORM = "ecoscope:transform"
+COLUMN_SLOT = "ecoscope:column_slot"
 DATA_SET_PROPERTY = {
     "default": None,
     TRANSFORM: [{"transformer": "StudioDataSetResolver", "transformer_kws": {}}],
@@ -643,11 +650,155 @@ def test_the_category_value_read_form_adds_a_column_per_slot():
     }
 
 
+def chart_roots(tmp_path, frame, kinds):
+    columns = [{"name": name, "kind": kind, "label": name, "source": "builtin"} for name, kind in kinds.items()]
+    gather_data_sets(
+        data_set="d",
+        tables={"t": {"table_type": "table", "frame": frame, "allow_generic": True, "columns": columns}},
+        root_path=str(tmp_path),
+    )
+    return json.dumps({"d": str(tmp_path)})
+
+
+DAY_KINDS = {"day": "time", "patrol_type": "category", "count": "number"}
+
+
+def day_table():
+    return pd.DataFrame(
+        {
+            "day": pd.to_datetime(["2024-01-01", "2024-01-02"], utc=True),
+            "patrol_type": ["foot", "car"],
+            "count": [3, 5],
+        }
+    )
+
+
+def test_a_chart_read_returns_only_its_bound_slot_columns(tmp_path):
+    from shapely.geometry import Point
+
+    frame = gpd.GeoDataFrame(
+        {"patrol_type": ["foot", "car"], "count": [3, 5]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326"
+    )
+    kinds = {"patrol_type": "category", "count": "number", "geometry": "geometry"}
+    df = read_pie_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, kinds),
+        source=PieChartTable(data_set="d", table="t", columns={"category": "patrol_type", "value": "count"}),
+    )
+    assert list(df.columns) == ["category", "value"]
+    assert not isinstance(df, gpd.GeoDataFrame)
+
+
+def test_a_chart_read_drops_a_table_column_named_like_an_unbound_slot(tmp_path):
+    frame = pd.DataFrame({"patrol_type": ["foot", "car"], "value": ["a", "b"], "series": ["c", "d"]})
+    kinds = {"patrol_type": "category", "value": "text", "series": "text"}
+    df = read_bar_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, kinds), source=BarChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category"]
+    assert df["category"].tolist() == ["foot", "car"]
+
+
+def test_the_line_chart_read_prefers_a_time_column_for_the_x_axis(tmp_path):
+    df = read_line_chart_table(
+        data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=LineChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category"]
+    assert df["category"].tolist() == day_table()["day"].tolist()
+
+
+@pytest.mark.parametrize(
+    "task, model, chosen",
+    [
+        (read_bar_chart_table, BarChartTable, {"value": "count", "series": "patrol_type"}),
+        (read_line_chart_table, LineChartTable, {"value": "count", "series": "patrol_type"}),
+        (read_pie_chart_table, PieChartTable, {"value": "count"}),
+    ],
+)
+def test_a_chart_reads_value_and_series_only_when_chosen(tmp_path, task, model, chosen):
+    roots = chart_roots(tmp_path, day_table(), DAY_KINDS)
+    assert list(task(data_set_roots=roots, source=model(data_set="d", table="t"))) == ["category"]
+    df = task(data_set_roots=roots, source=model(data_set="d", table="t", columns=chosen))
+    assert list(df.columns) == ["category", *chosen]
+    assert df["value"].tolist() == [3, 5]
+
+
+def test_the_line_chart_read_puts_a_category_column_on_the_x_axis_before_a_number(tmp_path):
+    frame = pd.DataFrame({"month": ["2026-01", "2026-02"], "count": [3, 5]})
+    df = read_line_chart_table(
+        data_set_roots=chart_roots(tmp_path, frame, {"month": "category", "count": "number"}),
+        source=LineChartTable(data_set="d", table="t"),
+    )
+    assert list(df.columns) == ["category"]
+    assert df["category"].tolist() == ["2026-01", "2026-02"]
+
+
+def test_the_bar_chart_read_prefers_a_category_column_for_the_x_axis(tmp_path):
+    df = read_bar_chart_table(
+        data_set_roots=chart_roots(tmp_path, day_table(), DAY_KINDS), source=BarChartTable(data_set="d", table="t")
+    )
+    assert list(df.columns) == ["category"]
+    assert df["category"].tolist() == ["foot", "car"]
+
+
+def test_the_line_chart_read_form_has_a_column_per_slot():
+    schema = jsonschema_from_task_func(read_line_chart_table)
+    columns = schema["$defs"]["LineChartColumns"]["properties"]
+    assert [c["title"] for c in columns.values()] == ["X axis", "Value", "Series"]
+
+
+COLUMNS_HELP = "Choose the columns the chart reads from the table."
+X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
+VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+
+
+@pytest.mark.parametrize(
+    "task, model, descriptions",
+    [
+        (
+            read_bar_chart_table,
+            BarChartTable,
+            {
+                "category": X_AXIS_HELP,
+                "value": VALUE_HELP,
+                "series": "Optional. A category column that splits the chart into one bar per value.",
+            },
+        ),
+        (
+            read_line_chart_table,
+            LineChartTable,
+            {
+                "category": X_AXIS_HELP,
+                "value": VALUE_HELP,
+                "series": "Optional. A category column that splits the chart into one line per value.",
+            },
+        ),
+        (
+            read_pie_chart_table,
+            PieChartTable,
+            {"category": "The category column that gives the pie its slices.", "value": VALUE_HELP},
+        ),
+    ],
+)
+def test_a_chart_read_form_explains_its_columns(task, model, descriptions):
+    schema = jsonschema_from_task_func(task)
+    name = model.__name__
+    assert schema["$defs"][name]["properties"]["columns"]["description"] == COLUMNS_HELP
+    columns = schema["$defs"][f"{name.removesuffix('Table')}Columns"]["properties"]
+    assert {slot: column["description"] for slot, column in columns.items()} == descriptions
+    assert {slot for slot, column in columns.items() if column[COLUMN_SLOT].get("choice_only")} == set(descriptions) - {
+        "category"
+    }
+    assert all("description" not in column[COLUMN_SLOT] for column in columns.values())
+
+
 @pytest.mark.parametrize(
     "task, model",
     [
         (read_data_set_table, DataSetTable),
         (read_category_value_table, CategoryValueTable),
+        (read_bar_chart_table, BarChartTable),
+        (read_line_chart_table, LineChartTable),
+        (read_pie_chart_table, PieChartTable),
         (read_patrol_tracks_table, PatrolTracksTable),
         (read_patrol_trajectories_table, PatrolTrajectoriesTable),
         (read_events_table, EventsTable),

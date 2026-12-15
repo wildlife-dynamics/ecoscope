@@ -873,5 +873,249 @@
       "distance": "km"
     },
     "problems": []
+  },
+  {
+    "name": "several kinds: an explicit pick of any listed kind fits",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "category",
+          "time",
+          "number"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "a",
+        "kind": "category"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "x": "n"
+    },
+    "resolved": {
+      "x": "n"
+    },
+    "problems": []
+  },
+  {
+    "name": "several kinds: the first kind with a fitting column decides",
+    "slots": [
+      {
+        "slot": "category",
+        "kind": [
+          "category",
+          "time",
+          "number"
+        ]
+      },
+      {
+        "slot": "value",
+        "kind": "number"
+      }
+    ],
+    "columns": [
+      {
+        "name": "patrol_type",
+        "kind": "category"
+      },
+      {
+        "name": "count",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "category": "patrol_type",
+      "value": "count"
+    },
+    "problems": []
+  },
+  {
+    "name": "several kinds: several columns of the preferred kind are ambiguous",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "time",
+          "number",
+          "category"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "t1",
+        "kind": "time"
+      },
+      {
+        "name": "t2",
+        "kind": "time"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "x",
+        "code": "slot_ambiguous",
+        "candidates": [
+          "t1",
+          "t2",
+          "n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "several kinds: a column of an unlisted kind is unfit",
+    "slots": [
+      {
+        "slot": "x",
+        "kind": [
+          "time",
+          "number",
+          "category"
+        ]
+      }
+    ],
+    "columns": [
+      {
+        "name": "s",
+        "kind": "text"
+      },
+      {
+        "name": "n",
+        "kind": "number"
+      }
+    ],
+    "chosen": {
+      "x": "s"
+    },
+    "resolved": {},
+    "problems": [
+      {
+        "slot": "x",
+        "code": "column_unfit",
+        "candidates": [
+          "n"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "several kinds: a category column takes the x axis before a number column",
+    "slots": [
+      {
+        "slot": "category",
+        "kind": [
+          "time",
+          "category",
+          "number"
+        ]
+      },
+      {
+        "slot": "value",
+        "kind": "number"
+      },
+      {
+        "slot": "series",
+        "kind": "category",
+        "optional": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "month",
+        "kind": "category"
+      },
+      {
+        "name": "count",
+        "kind": "number"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "category": "month",
+      "value": "count"
+    },
+    "problems": []
+  },
+  {
+    "name": "a choice_only slot is not filled by the only fitting column",
+    "slots": [
+      {
+        "slot": "geometry",
+        "kind": "geometry",
+        "default": "geometry"
+      },
+      {
+        "slot": "color_by",
+        "kind": "category",
+        "optional": true,
+        "choice_only": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "kind",
+        "kind": "category"
+      },
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "point"
+      }
+    ],
+    "chosen": {},
+    "resolved": {
+      "geometry": "geometry"
+    },
+    "problems": []
+  },
+  {
+    "name": "a choice_only slot takes the column chosen for it",
+    "slots": [
+      {
+        "slot": "geometry",
+        "kind": "geometry",
+        "default": "geometry"
+      },
+      {
+        "slot": "color_by",
+        "kind": "category",
+        "optional": true,
+        "choice_only": true
+      }
+    ],
+    "columns": [
+      {
+        "name": "kind",
+        "kind": "category"
+      },
+      {
+        "name": "geometry",
+        "kind": "geometry",
+        "geometry_type": "point"
+      }
+    ],
+    "chosen": {
+      "color_by": "kind"
+    },
+    "resolved": {
+      "geometry": "geometry",
+      "color_by": "kind"
+    },
+    "problems": []
   }
 ]
