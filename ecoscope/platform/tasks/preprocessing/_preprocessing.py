@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Annotated
 
@@ -15,6 +16,8 @@ from ecoscope.platform.tasks.transformation._filtering import Coordinate
 
 if TYPE_CHECKING:
     from ecoscope.trajectory import TrajSegFilter
+
+logger = logging.getLogger(__name__)
 
 
 class TrajectorySegmentFilter(BaseModel, CacheableModel):
@@ -202,6 +205,7 @@ def relocations_to_trajectory(
 
     # trajectory creation
     traj = Trajectory.from_relocations(Relocations(gdf=relocations))
+    n_segments = len(traj.gdf)
 
     default = trajectory_segment_filter.to_traj_seg_filter()
 
@@ -230,8 +234,17 @@ def relocations_to_trajectory(
 
     traj.remove_filtered(inplace=True)
 
+    # Return the empty frame rather than raise, so the workflow's empty-data skipif takes over.
     if traj.gdf.empty:
-        raise ValueError("No Trajectory data left after applying segment filter")
+        if n_segments == 0:
+            logger.warning("No track segments could be built: no subject has two or more relocations")
+        else:
+            logger.warning(
+                "Segment filter removed all %d track segments; limits: %s; overrides: %s",
+                n_segments,
+                trajectory_segment_filter.model_dump(),
+                {o.key: o.filter.model_dump() for o in trajectory_segment_filter_overrides or []} or None,
+            )
 
     return traj.gdf
 

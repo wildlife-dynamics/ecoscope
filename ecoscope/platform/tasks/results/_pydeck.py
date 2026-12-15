@@ -1043,6 +1043,19 @@ def create_geojson_layer(
     )
 
 
+def _merge_same_title_segments(segments: list[LegendSegment]) -> list[LegendSegment]:
+    """One segment per title, so layers sharing a legend title (e.g. an event type's points and
+    polygons) show one heading with each label/colour once."""
+    merged: dict[str, LegendSegment] = {}
+    for segment in segments:
+        if segment.title not in merged:
+            merged[segment.title] = LegendSegment(title=segment.title, values=list(segment.values))
+            continue
+        values = merged[segment.title].values
+        values.extend(v for v in segment.values if v not in values)
+    return list(merged.values())
+
+
 @register()
 def draw_map(
     geo_layers: Annotated[
@@ -1230,7 +1243,7 @@ def draw_map(
         map_widgets.append(
             pdk.Widget(
                 "LegendWidget",
-                legend_values=legend_values,
+                legend_values=_merge_same_title_segments(legend_values),
                 placement=legend_style.placement,
             )
         )

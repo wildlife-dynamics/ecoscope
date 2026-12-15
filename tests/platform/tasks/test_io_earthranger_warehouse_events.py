@@ -25,6 +25,7 @@ from ecoscope.platform.tasks.io import (
     unpack_events_from_patrols_df,
 )
 from ecoscope.platform.tasks.io._earthranger import _dwh_events_enabled
+from tests.platform.tasks.conftest import requires_dwh_events
 
 
 def _source(api=None, warehouse=None):
@@ -35,16 +36,12 @@ def _source(api=None, warehouse=None):
     return EarthRangerBackends(api=api if api is not None else MagicMock(), warehouse=warehouse)
 
 
-@pytest.fixture
-def dwh_events_enabled(monkeypatch):
-    """Pin DWH_EVENTS_ENABLED on, regardless of the ambient environment."""
-    monkeypatch.setenv("DWH_EVENTS_ENABLED", "true")
-
-
-# Marks a test as exercising the DWH-backed event path, and pins the kill switch on
-# for it: a deployment-style DWH_EVENTS_ENABLED=false in the developer's or CI's
-# environment must not silently reroute these to the ER API and fail them.
-requires_dwh_events = pytest.mark.usefixtures("dwh_events_enabled")
+@pytest.fixture(autouse=True)
+def _patrol_types_pass_through(monkeypatch):
+    """These tests cover the read shapes; the patrol-type checks are tested in test_io_earthranger.py."""
+    monkeypatch.setattr(
+        "ecoscope.platform.tasks.io._earthranger._warehouse_patrol_type_values", lambda _backends, values: values
+    )
 
 
 def _make_events_arrow_table(
@@ -114,7 +111,8 @@ def _make_nested_patrols_arrow_table(
 ):
     """Build a pa.Table matching PATROLS_WITH_EVENTS_NESTED_SCHEMA_V1 (one patrol,
     one segment, one event per provided event_time). `segment_extra` adds or overrides
-    segment fields (team / members / assets / *_details)."""
+    segment fields (team / members / assets / *_details). `event_type` may be one type
+    per event."""
     import datetime as dt
 
     import pyarrow as pa
@@ -125,7 +123,7 @@ def _make_nested_patrols_arrow_table(
         {
             "id": f"ev{i}",
             "serial_number": i,
-            "event_type": event_type,
+            "event_type": event_type[i] if isinstance(event_type, tuple) else event_type,
             "event_time": dt.datetime.fromisoformat(t).replace(tzinfo=dt.timezone.utc),
             "priority": 0,
             "title": "title",
@@ -194,10 +192,12 @@ def _empty_events_arrow_table():
 
 
 def _assert_valid_events_gdf(df):
-    """Run the EventGDF AfterValidator chain enforced at the task boundary."""
-    from ecoscope.platform.schemas import _events_optional_columns, _events_strict
+    """Run the EventGDF validation enforced at the task boundary."""
+    from pydantic import TypeAdapter
 
-    return _events_strict(_events_optional_columns(df))
+    from ecoscope.platform.schemas import EventGDF
+
+    return TypeAdapter(EventGDF).validate_python(df)
 
 
 _EVENT_TIME_RANGE = TimeRange(
@@ -208,21 +208,27 @@ _EVENT_TIME_RANGE = TimeRange(
 
 
 @requires_dwh_events
-def test_get_events_via_warehouse_client():
+@pytest.mark.parametrize("event_types", [[], ["hwc_rep"]], ids=["all_types", "filtered"])
+def test_get_events_via_warehouse_client(caplog, event_types):
     """Warehouse branch: rename event_type_value/event_category_value/event_time,
-    tz-aware time, geometry preserved, and the frame satisfies the strict schema."""
+    tz-aware time, geometry preserved, events with no type dropped, and the frame
+    satisfies the strict schema."""
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
-    mock_warehouse_client.get_events.return_value = _make_events_arrow_table()
+    mock_warehouse_client.get_events.return_value = _make_events_arrow_table(
+        event_type_values=("hwc_rep", None),
+        event_category_values=("monitoring", "monitoring"),
+    )
 
     mock_legacy_client.warehouse = mock_warehouse_client
     result = get_events(
         client=mock_legacy_client,
         time_range=_EVENT_TIME_RANGE,
-        event_types=["hwc_rep"],
+        event_types=event_types,
         raise_on_empty=False,
     )
 
+    assert "Dropping 1 event(s) with no event type" in caplog.text
     mock_warehouse_client.get_events.assert_called_once()
     mock_legacy_client.api.get_events.assert_not_called()
     assert isinstance(result, gpd.GeoDataFrame)
@@ -728,19 +734,28 @@ def test_get_patrols_via_warehouse_client_empty():
 
 
 @requires_dwh_events
-def test_get_patrol_events_via_warehouse_client():
+@pytest.mark.parametrize(
+    "event_types, dropped",
+    # A type filter excludes the untyped event before the drop.
+    [([], True), (["hwc_rep"], False)],
+    ids=["all_types", "filtered"],
+)
+def test_get_patrol_events_via_warehouse_client(caplog, event_types, dropped):
     """Warehouse get_patrol_events derives events from get_patrols + unpack (does not
-    call the warehouse get_patrol_events, honoring the no-DAG-change constraint)."""
+    call the warehouse get_patrol_events, honoring the no-DAG-change constraint), and
+    drops events with no type."""
     mock_legacy_client = _source()
     mock_warehouse_client = MagicMock()
-    mock_warehouse_client.get_patrols.return_value = _make_nested_patrols_arrow_table()
+    mock_warehouse_client.get_patrols.return_value = _make_nested_patrols_arrow_table(
+        event_times=("2015-02-01", "2015-02-01"), event_type=("hwc_rep", None)
+    )
 
     mock_legacy_client.warehouse = mock_warehouse_client
     result = get_patrol_events(
         client=mock_legacy_client,
         time_range=_EVENT_TIME_RANGE,
         patrol_types=["ecoscope_patrol"],
-        event_types=[],
+        event_types=event_types,
         status=None,
         raise_on_empty=False,
     )
@@ -751,6 +766,7 @@ def test_get_patrol_events_via_warehouse_client():
     assert "event_type" in result.columns
     assert "geometry" in result.columns
     assert result["event_type"].tolist() == ["hwc_rep"]
+    assert ("Dropping 1 event(s) with no event type" in caplog.text) is dropped
     _assert_valid_events_gdf(result)
 
 
