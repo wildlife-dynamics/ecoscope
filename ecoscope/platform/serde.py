@@ -46,7 +46,9 @@ def _gs_client() -> "GSClient":
 
 
 # A forked child builds its own client rather than share the parent's HTTP session.
-os.register_at_fork(after_in_child=_gs_client.cache_clear)
+# Windows has no fork, nor `os.register_at_fork`.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_gs_client.cache_clear)
 
 
 def _get_path(root_path: str, filename: str):
