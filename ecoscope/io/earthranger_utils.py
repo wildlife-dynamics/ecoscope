@@ -467,7 +467,8 @@ def warehouse_patrols_table_to_patrols_df(table: pa.Table) -> pd.DataFrame:
     consumers work unchanged:
 
     - each event gets a synthesized ``geojson`` (see ``_synthesize_event_geojson``)
-      and loses its raw WKB ``geometry``;
+      and loses its raw WKB ``geometry`` and its ``event_time``, which
+      ``unpack_events_from_patrols_df`` reads back from it as ``time``;
     - each segment gets ``time_range = {"start_time": <time_range_start>,
       "end_time": <time_range_end>}`` (the warehouse serves flat
       ``time_range_start``/``time_range_end`` fields);
@@ -495,8 +496,9 @@ def warehouse_patrols_table_to_patrols_df(table: pa.Table) -> pd.DataFrame:
             _reduce_warehouse_segment_refs(segment)
             for event in segment.get("events") or []:
                 event["geojson"] = _synthesize_event_geojson(event)
-                # The ER API serves no raw `geometry` on nested events.
+                # The ER API serves no raw `geometry` or `event_time` on nested events.
                 event.pop("geometry", None)
+                event.pop("event_time", None)
                 if "event_details" in event:
                     decoded = _decode_event_details(event["event_details"])
                     if decoded is None:
