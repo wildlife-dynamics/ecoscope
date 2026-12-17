@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from typing import cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
@@ -55,6 +56,8 @@ def _json_default(obj):
         return obj.item()
     if isinstance(obj, np.bool_):
         return bool(obj)
+    if isinstance(obj, date):  # datetime and pd.Timestamp included
+        return obj.isoformat()
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
