@@ -477,25 +477,40 @@ def test_month_layer_and_slider_agree(client, mara):
 
 @pytest.mark.parametrize("failures, ok", [(3, True), (4, False)])
 def test_download_retries_three_times(monkeypatch, failures, ok):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
     import requests
+    from urllib3.util import Retry
 
     from ecoscope.platform.tasks.analysis import _burned_area as ba
 
     calls = []
 
-    def get(url, timeout):
-        calls.append(url)
-        if len(calls) <= failures:
-            raise requests.ConnectionError("dropped")
-        return type("R", (), {"content": b"png", "raise_for_status": lambda self: None})()
+    class Flaky(BaseHTTPRequestHandler):  # 503 for the first `failures` requests, then the picture
+        def do_GET(self):
+            calls.append(self.path)
+            self.send_response(503 if len(calls) <= failures else 200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"png")
 
-    monkeypatch.setattr(requests, "get", get)
-    if ok:
-        assert ba._download("u") == b"png" and len(calls) == 4
-    else:
-        with pytest.raises(requests.ConnectionError):
-            ba._download("u")
-        assert len(calls) == 4
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Flaky)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(Retry, "sleep", lambda self, response=None: None)  # skip the back-off waits
+    url = f"http://127.0.0.1:{server.server_address[1]}/picture.png"
+    try:
+        if ok:
+            assert ba._download(url) == b"png"
+        else:
+            with pytest.raises(requests.RequestException):
+                ba._download(url)
+    finally:
+        server.shutdown()
+    assert len(calls) == 4
 
 
 def test_a_period_with_no_images_is_an_error(monkeypatch):

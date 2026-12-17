@@ -406,18 +406,17 @@ def _gray_png(band) -> str:
 
 def _download(url: str) -> bytes:
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util import Retry
 
-    def get() -> bytes:
-        response = requests.get(url, timeout=300)
+    # Earth Engine sometimes drops a picture download: up to 3 more tries, waiting longer each time
+    retry = HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504]))
+    with requests.Session() as session:
+        session.mount("https://", retry)
+        session.mount("http://", retry)
+        response = session.get(url, timeout=300)
         response.raise_for_status()
         return response.content
-
-    for _ in range(3):  # Earth Engine sometimes drops a picture download
-        try:
-            return get()
-        except requests.RequestException:
-            pass
-    return get()  # the 4th try's error is raised
 
 
 def _picture_bands(images: list, geom) -> tuple[list, Any]:
