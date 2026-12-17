@@ -615,17 +615,15 @@ def test_gather_writes_a_download_of_an_empty_table(tmp_path):
 
 
 def test_gather_writes_nested_cells_of_a_download_as_json_text(tmp_path, patrol_events_gdf):
-    events = patrol_events_gdf.assign(details=[{"a": 1}, [1, 2], None], mixed=["x", 1, None])
+    events = patrol_events_gdf.assign(details=[{"a": pd.Timestamp("2025-01-01")}, [1, 2], None], mixed=["x", 1, None])
     gather_data_sets(
         data_set="p",
-        tables=typed(
-            {"patrol_events": patrol_events_gdf.assign(details=[{"a": 1}, [1, 2], None], mixed=["x", 1, None])}
-        ),
+        tables=typed({"patrol_events": events}),
         root_path=str(tmp_path),
         download_formats=["parquet"],
     )
     frame = gpd.read_parquet(tmp_path / "data_sets/downloads/patrol_events.parquet")
-    assert [json.loads(v) for v in frame["details"][:2]] == [{"a": 1}, [1, 2]]
+    assert [json.loads(v) for v in frame["details"][:2]] == [{"a": "2025-01-01T00:00:00"}, [1, 2]]
     assert frame["mixed"][:2].tolist() == ["x", "1"]
     assert frame[["details", "mixed"]].iloc[2].isna().all()
 
