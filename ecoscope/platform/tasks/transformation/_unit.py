@@ -78,7 +78,9 @@ def is_linear_unit_conversion(original_unit: "Unit | None", new_unit: "Unit | No
 @dataclass
 class Quantity:
     value: int | float
-    unit: Unit | None = None
+    # Free text is shown as it is; only a Unit can be converted.
+    unit: Unit | str | None = None
+    decimal_places: int | None = None
 
 
 @register()
