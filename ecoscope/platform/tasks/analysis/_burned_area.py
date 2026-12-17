@@ -407,15 +407,17 @@ def _gray_png(band) -> str:
 def _download(url: str) -> bytes:
     import requests
 
-    for attempt in range(4):  # Earth Engine sometimes drops a picture download
+    def get() -> bytes:
+        response = requests.get(url, timeout=300)
+        response.raise_for_status()
+        return response.content
+
+    for _ in range(3):  # Earth Engine sometimes drops a picture download
         try:
-            response = requests.get(url, timeout=300)
-            response.raise_for_status()
-            return response.content
+            return get()
         except requests.RequestException:
-            if attempt == 3:
-                raise
-    raise AssertionError("unreachable")
+            pass
+    return get()  # the 4th try's error is raised
 
 
 def _picture_bands(images: list, geom) -> tuple[list, Any]:

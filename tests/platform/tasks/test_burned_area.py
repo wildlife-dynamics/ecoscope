@@ -496,3 +496,19 @@ def test_download_retries_three_times(monkeypatch, failures, ok):
         with pytest.raises(requests.ConnectionError):
             ba._download("u")
         assert len(calls) == 4
+
+
+def test_a_period_with_no_images_is_an_error(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    monkeypatch.setattr(ba, "_ee_geometry", lambda aoi: MagicMock())
+    monkeypatch.setattr(ba, "_burn_dates", lambda image, time_range: MagicMock())
+    monkeypatch.setattr("ee.FeatureCollection", lambda coll: MagicMock(getInfo=lambda: {"features": []}))
+    aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+    with pytest.raises(ValueError, match="no MODIS images"):
+        ba._slider_data("X", _period((2000, 11, 1), (2000, 11, 30)), aoi, "years_since_fire")
