@@ -294,7 +294,7 @@ def read_value_table(
     df = _read_table(data_set_roots, source, "table", only_slots=True)
     if not len(df.columns):
         # A frame without columns counts as empty, and loses its rows in the step cache.
-        df = pd.DataFrame({"row": range(len(df))})
+        return cast(AnyDataFrameOrEmpty, pd.DataFrame({"row": range(len(df))}))
     return cast(AnyDataFrameOrEmpty, df)
 
 
