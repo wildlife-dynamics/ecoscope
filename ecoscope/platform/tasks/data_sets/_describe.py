@@ -87,7 +87,11 @@ def _with_warehouse_categories(df: Any, client: EarthRangerSource) -> Any:
     """Warehouse patrol events carry no category; it is their event type's."""
     if "event_category" in df.columns or (warehouse := as_backends(client).warehouse) is None:
         return df
-    types = warehouse.get_event_types().to_pandas()
+    try:
+        types = warehouse.get_event_types().to_pandas()
+    except Exception:  # the events are still usable without their categories
+        logger.warning("Could not read event types from the warehouse; patrol events have no category.", exc_info=True)
+        return df
     categories = dict(zip(types["value"], types["category_value"]))
     return df.assign(event_category=[categories.get(t) for t in df["event_type"]])
 
@@ -103,8 +107,9 @@ def add_details_to_patrol_events(
 
     Patrol events from the EarthRanger API come without their details; this fetches them
     50 ids a request. A frame that already has `event_details` (the warehouse path) is
-    not fetched; its `event_category`, if missing, is read from the event types. A frame
-    with columns always comes back with `event_category` and `reported_by`, null where unknown.
+    not fetched; its `event_category`, if missing, is read from the event types, or left null
+    if they cannot be read. A frame with columns always comes back with `event_category` and
+    `reported_by`, null where unknown.
     """
     if not df.empty and {"event_details", "event_type"} <= set(df.columns):
         df = _with_warehouse_categories(df, client)
