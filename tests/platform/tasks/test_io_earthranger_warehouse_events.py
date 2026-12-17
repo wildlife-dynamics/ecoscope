@@ -708,6 +708,15 @@ def test_warehouse_patrols_events_drop_wkb_geometry():
     ]
 
 
+def test_warehouse_patrols_events_carry_their_time_once():
+    """`event_time` is dropped once `geojson` holds it, so events have only `time`, as on the ER API path."""
+    from ecoscope.io.earthranger_utils import unpack_events_from_patrols_df, warehouse_patrols_table_to_patrols_df
+
+    events = unpack_events_from_patrols_df(warehouse_patrols_table_to_patrols_df(_make_nested_patrols_arrow_table()))
+    assert "event_time" not in events.columns
+    assert events["time"].tolist() == [pd.Timestamp("2015-02-01", tz="UTC")]
+
+
 @requires_dwh_events
 def test_get_patrols_via_warehouse_client_empty():
     mock_legacy_client = _source()
