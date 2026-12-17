@@ -28,6 +28,11 @@ MANIFEST_FILENAME = "data_sets/manifest.json"
 _TABLE_ID = re.compile(r"[a-z0-9][a-z0-9_]*")
 
 
+def download_stem(table_id: str) -> str:
+    """Where a data set keeps the files of a table meant for a person to download, without the extension."""
+    return f"data_sets/downloads/{table_id}"
+
+
 def table_filename(table_id: str) -> str:
     """Where a data set keeps the table with this id; the id is the file's stem."""
     if not _TABLE_ID.fullmatch(table_id):
@@ -62,12 +67,15 @@ class DataSetTable(BaseModel):
     schema_version: str
     columns: list[ColumnDescription] = []
     name: str | None = None
+    # The files written for a person to download, by format; paths relative to the root.
+    downloads: dict[str, str] | None = None
 
     @model_serializer(mode="wrap")
-    def _drop_unset_name(self, handler: SerializerFunctionWrapHandler) -> dict:
+    def _drop_unset(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
-        if data.get("name") is None:
-            data.pop("name", None)
+        for key in ("name", "downloads"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
     @field_serializer("columns")

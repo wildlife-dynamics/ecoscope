@@ -573,3 +573,72 @@ def test_a_derived_table_reaches_the_manifest_through_the_task_wrapper(tmp_path,
     assert [(c.name, c.kind, c.key) for c in entry.columns] == [("kind", "category", "kind"), ("n", "number", None)]
     assert manifest.tables["legs"].name == "Legs"
     assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
+
+
+def test_gather_writes_a_parquet_download_of_every_table(tmp_path, patrol_events_gdf, patrol_legs_df):
+    counts = patrol_legs_df.groupby("patrol_type", as_index=False).size()
+    manifest = gather_data_sets(
+        data_set="patrols",
+        tables=typed({"patrol_events": patrol_events_gdf, "patrol_legs": patrol_legs_df}),
+        root_path=str(tmp_path),
+        derived={"tables": {"legs_by_type": {"frame": counts, "columns": [], "name": "Legs by type"}}, "names": {}},
+        download_formats=["parquet"],
+    )
+    assert {i: t.downloads for i, t in manifest.tables.items()} == {
+        i: {"parquet": f"data_sets/downloads/{i}.parquet"} for i in ("patrol_events", "patrol_legs", "legs_by_type")
+    }
+    assert DataSetManifest.model_validate_json((tmp_path / "data_sets" / "manifest.json").read_text()) == manifest
+
+    events = gpd.read_parquet(tmp_path / "data_sets/downloads/patrol_events.parquet")
+    assert len(events) == len(patrol_events_gdf) and events.crs == "EPSG:4326"
+    assert events.geometry.tolist() == patrol_events_gdf.geometry.tolist()
+    pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "data_sets/downloads/legs_by_type.parquet"), counts)
+
+
+def test_gather_writes_no_download_unless_asked(tmp_path, patrol_legs_df):
+    gather_data_sets(data_set="p", tables=typed({"patrol_legs": patrol_legs_df}), root_path=str(tmp_path))
+    assert not (tmp_path / "data_sets/downloads").exists()
+    written = json.loads((tmp_path / "data_sets/manifest.json").read_text())
+    assert "downloads" not in written["tables"]["patrol_legs"]
+
+
+def test_gather_writes_a_download_of_an_empty_table(tmp_path):
+    gather_data_sets(
+        data_set="p",
+        tables=typed({"patrol_events": pd.DataFrame()}),
+        root_path=str(tmp_path),
+        download_formats=["parquet"],
+    )
+    frame = gpd.read_parquet(tmp_path / "data_sets/downloads/patrol_events.parquet")
+    assert len(frame) == 0
+    assert set(TABLE_TYPES["patrol_events"].schema.names) <= set(frame.columns)
+
+
+def test_gather_writes_nested_cells_of_a_download_as_json_text(tmp_path, patrol_events_gdf):
+    events = patrol_events_gdf.assign(details=[{"a": pd.Timestamp("2025-01-01")}, [1, 2], None], mixed=["x", 1, None])
+    gather_data_sets(
+        data_set="p",
+        tables=typed({"patrol_events": events}),
+        root_path=str(tmp_path),
+        download_formats=["parquet"],
+    )
+    frame = gpd.read_parquet(tmp_path / "data_sets/downloads/patrol_events.parquet")
+    assert [json.loads(v) for v in frame["details"][:2]] == [{"a": "2025-01-01T00:00:00"}, [1, 2]]
+    assert frame["mixed"][:2].tolist() == ["x", "1"]
+    assert frame[["details", "mixed"]].iloc[2].isna().all()
+
+
+def test_gather_keeps_the_data_set_when_a_download_cannot_be_written(tmp_path, patrol_legs_df, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("ecoscope.platform.tasks.data_sets._gather._persist_df", fail)
+    manifest = gather_data_sets(
+        data_set="p",
+        tables=typed({"patrol_legs": patrol_legs_df}),
+        root_path=str(tmp_path),
+        download_formats=["parquet"],
+    )
+    assert manifest.tables["patrol_legs"].rows == len(patrol_legs_df)
+    assert manifest.tables["patrol_legs"].downloads is None
+    assert "patrol_legs" in caplog.text and "disk full" in caplog.text

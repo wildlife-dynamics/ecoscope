@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from typing import cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
@@ -55,6 +56,10 @@ def _json_default(obj):
         return obj.item()
     if isinstance(obj, np.bool_):
         return bool(obj)
+    if obj is pd.NaT:
+        return None
+    if isinstance(obj, date):  # datetime and pd.Timestamp included
+        return obj.isoformat()
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
@@ -63,10 +68,10 @@ def _jsonify(v):
     Convert Python objects to JSON strings for DataFrame cells.
 
     This function is called via pandas Series.map() to convert complex Python objects
-    (lists, dicts, sets, numpy arrays) into JSON strings for Arrow compatibility.
+    (lists, tuples, dicts, sets, numpy arrays) into JSON strings for Arrow compatibility.
     Uses _json_default to handle nested numpy types.
     """
-    if isinstance(v, (np.ndarray, set, list, dict)):
+    if isinstance(v, (np.ndarray, set, list, tuple, dict)):
         # Convert sets to lists, then serialize everything with numpy support
         val = list(v) if isinstance(v, set) else v
         return json.dumps(val, ensure_ascii=False, default=_json_default)
@@ -85,7 +90,7 @@ def _has_bytes(s):
 
 
 def _has_collections(s):
-    return s.dropna().map(lambda x: isinstance(x, (list, dict, set))).any()
+    return s.dropna().map(lambda x: isinstance(x, (list, tuple, dict, set))).any()
 
 
 def _has_strings(s):

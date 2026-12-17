@@ -534,3 +534,13 @@ def test_sanitize_keeping_geometry_non_default_geometry_name():
     assert result.crs == gdf.crs
     assert len(result) == 2
     assert result["geom"].iloc[1].equals(Point(1, 1))
+
+
+def test_tuples_are_written_as_json_lists():
+    out = sanitize_for_arrow(pd.DataFrame({"c": [(1, 2), None, ("a", (3,))]}))
+    assert [json.loads(v) for v in out["c"].dropna()] == [[1, 2], ["a", [3]]]
+
+
+def test_a_missing_time_inside_a_nested_cell_is_written_as_null():
+    out = sanitize_for_arrow(pd.DataFrame({"c": [{"ended": pd.NaT, "started": pd.Timestamp("2025-01-01")}, [pd.NaT]]}))
+    assert [json.loads(v) for v in out["c"]] == [{"ended": None, "started": "2025-01-01T00:00:00"}, [None]]
