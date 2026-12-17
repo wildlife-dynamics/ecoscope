@@ -14,6 +14,8 @@ from ._aggregation import (
 from ._bbmm import calculate_brownian_bridge_range
 from ._burned_area import (
     FirePalette,
+    add_fire_time_slider,
+    create_burned_area_by_month_layer,
     create_fire_frequency_layer,
     create_time_since_fire_layer,
     export_fire_geotiff,
@@ -84,6 +86,8 @@ __all__ = [
     "calculate_linear_time_density",
     "calculate_minimum_convex_polygon",
     "calculate_patrol_coverage",
+    "add_fire_time_slider",
+    "create_burned_area_by_month_layer",
     "create_fire_frequency_layer",
     "create_forest_layers",
     "create_meshgrid",
