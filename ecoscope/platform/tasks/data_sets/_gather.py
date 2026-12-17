@@ -1,14 +1,17 @@
 import json
+import logging
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, cast
 
 import pandas as pd
+import pyarrow as pa  # type: ignore[import-untyped]
 from pydantic import BeforeValidator, Field, WithJsonSchema
 from typing_extensions import NotRequired, TypedDict
 from wt_registry import register
 from wt_task.skip import SkippedDependencyFallback, SkipSentinel
 
-from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
+from ecoscope.platform.annotations import AnyDataFrame, AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty
+from ecoscope.platform.codecs import TREE_COLUMNS_KEY
 from ecoscope.platform.column_roles import ColumnDescription, builtin_columns, describe_frame
 from ecoscope.platform.data_sets import (
     GENERIC_TABLE_TYPE,
@@ -17,14 +20,20 @@ from ecoscope.platform.data_sets import (
     DataSetManifest,
     DataSetSchemaError,
     DataSetTable,
+    download_stem,
     frame_to_table,
     get_table_type,
     table_filename,
+    table_to_frame,
     write_table,
 )
 from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.data_sets._derive import DerivedTables
 from ecoscope.platform.tasks.data_sets._steps import _empty_frame
+from ecoscope.platform.tasks.io._persist import _persist_df
+from ecoscope.platform.tasks.transformation._sanitize import sanitize_for_arrow
+
+logger = logging.getLogger(__name__)
 
 
 def _skipped_to_empty(df: Any) -> Any:
@@ -81,6 +90,32 @@ def _describe(root_path: str, table_id: str, entry: GatherTable) -> list[ColumnD
     return _reconcile(df, declared, entry["table_type"])
 
 
+def _write_downloads(
+    table: pa.Table, table_type: str, root_path: str, table_id: str, formats: list[Literal["parquet"]]
+) -> dict[str, str] | None:
+    """Write a table in each format for a person to download, and say where by format.
+
+    Nested cells are written as JSON text. A format that cannot be written is logged and
+    left out: the data set itself does not need it.
+    """
+    downloads: dict[str, str] = {}
+    for filetype in formats:
+        stem = download_stem(table_id)
+        try:
+            path, _ = _get_path(root_path, stem)
+            if isinstance(path, Path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            df = table_to_frame(table, table_type)
+            if nested := json.loads((table.schema.metadata or {}).get(TREE_COLUMNS_KEY, b"[]")):
+                df[nested] = sanitize_for_arrow(pd.DataFrame(df[nested]))
+            _persist_df(cast(AnyDataFrame, df), root_path, stem, filetype, content_addressed=False)
+        except Exception:
+            logger.exception("could not write table %s as %s for download", table_id, filetype)
+        else:
+            downloads[filetype] = f"{stem}.{filetype}"
+    return downloads or None
+
+
 # Tagged `no-cache`: the task exists for the files it writes into this run's results
 # folder. A hit would return the manifest without writing them, and the manifest
 # would name tables that are not there.
@@ -103,6 +138,10 @@ def gather_data_sets(
         WithJsonSchema({"type": "object"}),
         Field(description="Derived tables and table names from `derive_data_set_tables`", exclude=True),
     ] = None,
+    download_formats: Annotated[
+        list[Literal["parquet"]] | None,
+        Field(description="Formats to also write each table in, for a person to download", exclude=True),
+    ] = None,
 ) -> Annotated[DataSetManifest, Field()]:
     """Write each table as a typed Arrow IPC file plus a manifest into the results folder.
 
@@ -117,6 +156,9 @@ def gather_data_sets(
             generic `table` with the columns it carries and its name; each built-in
             table takes its name from `derived["names"]`. An id used by both `tables`
             and `derived` is an error.
+        download_formats: Formats to also write each table in under `data_sets/downloads`,
+            listed as the table's `downloads` in the manifest. One that cannot be
+            written is logged and left out.
 
     Returns:
         The manifest describing the written tables.
@@ -187,6 +229,7 @@ def gather_data_sets(
             schema_version=TABLE_TYPES[table_type].schema_version,
             columns=columns,
             name=name,
+            downloads=_write_downloads(table, table_type, root_path, table_id, download_formats or []),
         )
 
     manifest = DataSetManifest(data_set=data_set, tables=entries)
