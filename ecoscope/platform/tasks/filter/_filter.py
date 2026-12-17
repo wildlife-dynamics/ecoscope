@@ -106,7 +106,7 @@ class TimeRangeOptions(BaseModel, extra="forbid"):
     """Template choices. Omit alternatives to allow all, or supply [] to offer only the default."""
 
     default: TimeRangeOption
-    alternatives: list[TimeRangeOption] | None = None
+    alternatives: list[TimeRangeOption] | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def validate_choices(self) -> "TimeRangeOptions":

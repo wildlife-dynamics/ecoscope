@@ -1,18 +1,21 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from wt_registry.jsonschema import jsonschema_from_task_func
 from wt_task import task
 
-from ecoscope.platform.tasks.filter._filter import (
-    DEFAULT_TIME_FORMAT,
+from ecoscope.platform.tasks.filter import (
     UTC_TIMEZONEINFO,
+    CustomTimeRangeOption,
+    DynamicTimeRangeOption,
     TimeRange,
+    TimeRangeOption,
     TimeRangeOptions,
     TimezoneInfo,
     set_time_range,
 )
+from ecoscope.platform.tasks.filter._filter import DEFAULT_TIME_FORMAT
 
 
 def test_time_zone_info_model_validation():
@@ -120,6 +123,18 @@ def test_set_time_range_naive_is_coerced():
 
 
 _CUSTOM = {"type": "custom", "since": "2001-01-01", "until": "2026-12-31"}
+
+
+def test_time_range_alternatives_schema_is_optional_but_not_nullable():
+    schema = TimeRangeOptions.model_json_schema()
+    assert "alternatives" not in schema["required"]
+    assert schema["properties"]["alternatives"]["type"] == "array"
+
+
+def test_public_time_range_option_types():
+    adapter = TypeAdapter(TimeRangeOption)
+    assert isinstance(adapter.validate_python(_CUSTOM), CustomTimeRangeOption)
+    assert isinstance(adapter.validate_python({"type": "yesterday"}), DynamicTimeRangeOption)
 
 
 @pytest.mark.parametrize(

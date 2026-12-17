@@ -1,6 +1,9 @@
 from ._filter import (
     UTC_TIMEZONEINFO,
+    CustomTimeRangeOption,
+    DynamicTimeRangeOption,
     TimeRange,
+    TimeRangeOption,
     TimeRangeOptions,
     TimezoneInfo,
     get_timezone_from_time_range,
@@ -8,7 +11,10 @@ from ._filter import (
 )
 
 __all__ = [
+    "CustomTimeRangeOption",
+    "DynamicTimeRangeOption",
     "TimeRange",
+    "TimeRangeOption",
     "TimeRangeOptions",
     "TimezoneInfo",
     "UTC_TIMEZONEINFO",
