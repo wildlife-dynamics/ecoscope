@@ -473,3 +473,26 @@ def test_month_layer_and_slider_agree(client, mara):
     assert (d["W"], d["H"]) == struct.unpack(">II", png[16:24])  # same picture grid as the map
     assert layer.legend.title == "Burned area, Dec 2020" and len(d["days"]) == len(d["months"]) == 72
     assert [v.label for v in layer.legend.values] == [f"{d['km2'][-1]:,.1f} km² burned"]
+
+
+@pytest.mark.parametrize("failures, ok", [(3, True), (4, False)])
+def test_download_retries_three_times(monkeypatch, failures, ok):
+    import requests
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    calls = []
+
+    def get(url, timeout):
+        calls.append(url)
+        if len(calls) <= failures:
+            raise requests.ConnectionError("dropped")
+        return type("R", (), {"content": b"png", "raise_for_status": lambda self: None})()
+
+    monkeypatch.setattr(requests, "get", get)
+    if ok:
+        assert ba._download("u") == b"png" and len(calls) == 4
+    else:
+        with pytest.raises(requests.ConnectionError):
+            ba._download("u")
+        assert len(calls) == 4
