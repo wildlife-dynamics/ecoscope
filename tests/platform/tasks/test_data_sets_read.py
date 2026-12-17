@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import get_args
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
@@ -7,6 +8,8 @@ import pytest
 from pydantic import Field, create_model
 from wt_registry.jsonschema import jsonschema_from_task_func
 
+from ecoscope.platform.codecs import FRAME
+from ecoscope.platform.column_roles import Kind
 from ecoscope.platform.column_slots import ColumnSlot
 from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import (
@@ -25,6 +28,7 @@ from ecoscope.platform.tasks.data_sets import (
     SubjectNsdTable,
     SubjectRelocationsTable,
     SubjectTrajectoriesTable,
+    ValueTable,
     gather_data_sets,
     read_bar_chart_table,
     read_category_value_table,
@@ -42,6 +46,7 @@ from ecoscope.platform.tasks.data_sets import (
     read_subject_nsd_table,
     read_subject_relocations_table,
     read_subject_trajectories_table,
+    read_value_table,
     slots_of,
 )
 from ecoscope.platform.tasks.data_sets._read import _read_table
@@ -722,6 +727,40 @@ def test_a_chart_reads_value_and_series_only_when_chosen(tmp_path, task, model, 
     assert df["value"].tolist() == [3, 5]
 
 
+def test_the_value_read_keeps_the_rows_of_a_table_without_a_chosen_column(tmp_path):
+    frame = pd.DataFrame({"value": [3, 5]})
+    roots = chart_roots(tmp_path, frame, {"value": "number"})
+    df = read_value_table(data_set_roots=roots, source=ValueTable(data_set="d", table="t"))
+    assert "value" not in df.columns
+    assert not df.empty
+    assert len(FRAME.decode(FRAME.encode(df))) == 2
+
+
+@pytest.mark.parametrize("column", ["day", "patrol_type", "count"])
+def test_the_value_read_returns_the_chosen_column_of_any_kind(tmp_path, column):
+    roots = chart_roots(tmp_path, day_table(), DAY_KINDS)
+    df = read_value_table(data_set_roots=roots, source=ValueTable(data_set="d", table="t", columns={"value": column}))
+    assert list(df.columns) == ["value"]
+    assert df["value"].tolist() == day_table()[column].tolist()
+
+
+def test_the_value_read_refuses_a_geometry_column(tmp_path):
+    from shapely.geometry import Point
+
+    frame = gpd.GeoDataFrame({"count": [3]}, geometry=[Point(0, 0)], crs="EPSG:4326")
+    roots = chart_roots(tmp_path, frame, {"count": "number", "geometry": "geometry"})
+    with pytest.raises(DataSetSchemaError, match=r"table: Column \(column_unfit\) in table t of d"):
+        read_value_table(
+            data_set_roots=roots, source=ValueTable(data_set="d", table="t", columns={"value": "geometry"})
+        )
+
+
+def test_the_value_read_form_has_one_optional_column_of_any_kind_but_geometry():
+    [slot] = slots_of(ValueTable)
+    assert (slot.label, slot.optional, slot.choice_only) == ("Column", True, True)
+    assert set(slot.kind) == set(get_args(Kind)) - {"geometry"}
+
+
 def test_the_line_chart_read_puts_a_category_column_on_the_x_axis_before_a_number(tmp_path):
     frame = pd.DataFrame({"month": ["2026-01", "2026-02"], "count": [3, 5]})
     df = read_line_chart_table(
@@ -799,6 +838,7 @@ def test_a_chart_read_form_explains_its_columns(task, model, descriptions):
         (read_bar_chart_table, BarChartTable),
         (read_line_chart_table, LineChartTable),
         (read_pie_chart_table, PieChartTable),
+        (read_value_table, ValueTable),
         (read_patrol_tracks_table, PatrolTracksTable),
         (read_patrol_trajectories_table, PatrolTrajectoriesTable),
         (read_events_table, EventsTable),

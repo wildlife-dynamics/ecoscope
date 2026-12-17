@@ -274,7 +274,7 @@ def create_single_value_widget_single_view(
         title: The title of the widget.
         data: The value to display.
         view: If grouped, the view of the widget.
-        decimal_places: The number of decimal places to display.
+        decimal_places: The number of decimal places to display, unless the value sets its own.
 
     Returns:
         The widget.
@@ -282,7 +282,8 @@ def create_single_value_widget_single_view(
     data_str = ""
     if data is not None:
         if isinstance(data, Quantity):
-            data_str = f"{data.value:.{decimal_places}f} {data.unit or ''}".strip()
+            places = decimal_places if data.decimal_places is None else data.decimal_places
+            data_str = f"{data.value:.{places}f} {data.unit or ''}".strip()
         elif isinstance(data, float):
             data_str = f"{data:.{decimal_places}f}"
         else:
