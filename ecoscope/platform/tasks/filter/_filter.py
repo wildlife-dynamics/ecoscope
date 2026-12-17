@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema, WithJsonSchema
 from pydantic_core import TzInfo
-from wt_registry import register
+from wt_registry import ValidatePartial, register
 
 from ecoscope.platform.annotations import AdvancedField, CacheableModel
 
@@ -140,7 +140,12 @@ def set_time_range(
     ] = DEFAULT_TIME_FORMAT,
     # The registry drops the bound option. Suppress its unused definitions too so
     # recompiling a template without options leaves its public schema unchanged.
-    time_range_options: Annotated[TimeRangeOptions | None, WithJsonSchema({}), Field(exclude=True)] = None,
+    time_range_options: Annotated[
+        TimeRangeOptions | None,
+        WithJsonSchema({}),
+        Field(exclude=True),
+        ValidatePartial(),
+    ] = None,
 ) -> Annotated[TimeRange, Field(description="Time range filter")]:
     if timezone is None:
         # Assume UTC if no timezone is provided

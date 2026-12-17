@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
+from typing import get_args, get_type_hints
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
+from wt_registry import ValidatePartial
 from wt_registry.jsonschema import jsonschema_from_task_func
 from wt_task import task
 
@@ -170,6 +172,11 @@ def test_time_range_choices_round_trip(options):
 def test_invalid_time_range_choices(options):
     with pytest.raises(ValidationError):
         TimeRangeOptions.model_validate(options)
+
+
+def test_time_range_options_opt_in_to_partial_validation():
+    annotations = get_type_hints(set_time_range, include_extras=True)
+    assert ValidatePartial() in get_args(annotations["time_range_options"])
 
 
 def test_template_choices_are_hidden_and_preserve_user_dates():
