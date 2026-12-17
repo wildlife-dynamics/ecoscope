@@ -102,6 +102,25 @@ def _rgba(hex_color: str) -> str:
     return f"rgba({r}, {g}, {b}, {_alpha(hex_color):.2g})"
 
 
+_TITLES = {
+    "years_burned": "Number of years with fire, {since:%b %Y} – {until:%b %Y}",
+    "years_since_fire": "Years since fire, to {until:%b %Y}",
+    "burned_by_month": "Burned area, {until:%b %Y}",
+}
+
+
+def _title(metric: str, since: datetime, until: datetime) -> str:
+    return _TITLES[metric].format(since=since, until=until)
+
+
+def _unburned_label(since: datetime) -> str:
+    return f"No fire since {since:%b %Y}"
+
+
+def _burned_label(km2: float) -> str:
+    return f"{km2:,.1f} km² burned"
+
+
 def _ms(t: datetime) -> int:
     return int(t.timestamp() * 1000)
 
@@ -234,7 +253,7 @@ def create_fire_frequency_layer(
         _class_index(years, edges).updateMask(years.gte(edges[0])).visualize(min=0, max=len(labels) - 1, palette=colors)
     )
     legend = LegendSegment(
-        title=f"Number of years with fire, {time_range.since:%b %Y} – {time_range.until:%b %Y}",
+        title=_title("years_burned", time_range.since, time_range.until),
         # longest: calendar years the period touches
         values=_legend_values(labels, colors, edges, time_range.until.year - time_range.since.year + 1),
     )
@@ -282,8 +301,8 @@ def create_time_since_fire_layer(
         never = idx.unmask(-1).eq(-1).selfMask()
         under = never.visualize(palette=[unburned_color[:7]], opacity=_alpha(unburned_color))
         vis = ee.ImageCollection([under, vis]).mosaic()
-        values.append(LegendValue(label=f"No fire since {time_range.since:%b %Y}", color=_rgba(unburned_color)))
-    legend = LegendSegment(title=f"Years since fire, to {time_range.until:%b %Y}", values=values)
+        values.append(LegendValue(label=_unburned_label(time_range.since), color=_rgba(unburned_color)))
+    legend = LegendSegment(title=_title("years_since_fire", time_range.since, time_range.until), values=values)
     return _thumbnail_layer(vis, aoi, opacity, legend)
 
 
@@ -305,8 +324,8 @@ def create_burned_area_by_month_layer(
     last = _burn_dates(image, time_range).sort("system:time_start", False).first()
     km2 = round(_month_km2(last, _ee_geometry(aoi)).getInfo() or 0, 1)  # rounded like the slider's km²
     legend = LegendSegment(
-        title=f"Burned area, {time_range.until:%b %Y}",
-        values=[LegendValue(label=f"{km2:,.1f} km² burned", color=_rgba(color))],
+        title=_title("burned_by_month", time_range.since, time_range.until),
+        values=[LegendValue(label=_burned_label(km2), color=_rgba(color))],
     )
     return _thumbnail_layer(last.gt(0).selfMask().visualize(palette=[color]), aoi, opacity, legend)
 
@@ -456,10 +475,16 @@ def _slider_data(image: str, time_range: TimeRange, aoi: AnyGeoDataFrame, metric
     feats = sorted(ee.FeatureCollection(coll.map(km2)).getInfo()["features"], key=lambda f: f["properties"]["start"])
     starts = [datetime.fromtimestamp(f["properties"]["start"] / 1000, timezone.utc) for f in feats]
     months = [f"{d:%Y-%m}" for d in starts]
+    km2s = [round(f["properties"]["km2"] or 0, 1) for f in feats]
     data: dict = {
         "metric": metric,
         "months": months,
-        "km2": [round(f["properties"]["km2"] or 0, 1) for f in feats],
+        "km2": km2s,
+        # the slider finds the fire legend by its last title
+        "titles": [_title(metric, time_range.since, d) for d in starts[:-1]]
+        + [_title(metric, time_range.since, time_range.until)],
+        "unburned": _unburned_label(time_range.since) if metric == "years_since_fire" else None,
+        "labels": [_burned_label(k) for k in km2s] if metric == "burned_by_month" else None,
         "since_ms": _ms(time_range.since),
         "since_label": f"{time_range.since:%b %Y}",  # as the workflow's legend writes it
         "until_ms": _ms(time_range.until),

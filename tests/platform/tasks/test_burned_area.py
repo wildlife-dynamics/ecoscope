@@ -420,6 +420,14 @@ def test_slider_data_matches_the_period(client, mara, metric, task, kwargs):
     )
     pictures = d["bands"] if metric == "years_burned" else d["days"]
     assert len(pictures) == (6 if metric == "years_burned" else 72)
+    # the slider finds the fire legend by its title, from Python
+    assert d["titles"][-1] == layer.legend.title and len(d["titles"]) == 72
+    jul = {
+        "years_burned": "Number of years with fire, Jan 2015 – Jul 2016",
+        "years_since_fire": "Years since fire, to Jul 2016",
+    }
+    assert d["titles"][d["months"].index("2016-07")] == jul[metric]
+    assert d["unburned"] == (layer.legend.values[-1].label if metric == "years_since_fire" else None)
     jul16 = ee.ImageCollection(_MODIS).filterDate("2016-07-01", "2016-08-01").first().select("BurnDate")
     total = (
         jul16.gt(0)
@@ -472,7 +480,8 @@ def test_month_layer_and_slider_agree(client, mara):
     png = base64.b64decode(layer.image.split(",", 1)[1])
     assert (d["W"], d["H"]) == struct.unpack(">II", png[16:24])  # same picture grid as the map
     assert layer.legend.title == "Burned area, Dec 2020" and len(d["days"]) == len(d["months"]) == 72
-    assert [v.label for v in layer.legend.values] == [f"{d['km2'][-1]:,.1f} km² burned"]
+    assert [v.label for v in layer.legend.values] == [f"{d['km2'][-1]:,.1f} km² burned"] == d["labels"][-1:]
+    assert d["titles"][-1] == layer.legend.title and len(d["labels"]) == 72
 
 
 @pytest.mark.parametrize("failures, ok", [(3, True), (4, False)])

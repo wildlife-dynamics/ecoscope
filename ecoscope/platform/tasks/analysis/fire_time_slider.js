@@ -72,10 +72,15 @@
   // may fall mid-month), so the last month is exactly the workflow's map.
   const untilOf = i => i === T - 1 ? D.until_ms : Date.UTC(yOf(i), mOf(i), 1) - 1;
   let last, TCOL, GREY;
+  // The fire legend: the title Python wrote for the full period, and the rows under it (other legends on the map are left alone).
+  let LT;
+  const legendTitle = () => LT?.isConnected ? LT : (LT = [...container.querySelectorAll('.ecoscope-legend-widget .legend-title')].find(e => e.textContent === D.titles[T - 1]));
+  const legendRows = () => [...(legendTitle()?.nextElementSibling?.querySelectorAll('li') ?? [])];
+  const isGrey = li => li.textContent.trim() === D.unburned;
   function readColours() {  // the map's colours (whatever palette was chosen), read once from its legend, before any row is hidden
-    const rows = [...container.querySelectorAll('.ecoscope-legend-widget li')];
+    const rows = legendRows();
     const rgba = li => { const v = li.querySelector('span').style.background.match(/[\d.]+/g).map(Number); return [v[0], v[1], v[2], Math.round((v[3] ?? 1) * 255)]; };
-    const grey = rows.find(li => li.textContent.startsWith('No fire since'));
+    const grey = rows.find(isGrey);
     TCOL = rows.filter(li => li !== grey).map(rgba); GREY = grey ? rgba(grey) : null;
   }
   function composeTsf(i) {
@@ -187,17 +192,19 @@
   .ts-btn:focus-visible{outline:2px solid #ff5a1f;outline-offset:1px}
   .pill [hidden]{display:none!important}
   .pill.moving{transition:none}
-  @media (prefers-reduced-motion:no-preference){.pill .knob{transition:box-shadow .15s}}`;
+  @media (prefers-reduced-motion:no-preference){.pill .knob{transition:box-shadow .15s}}
+  @media print{.pill,.ts-btn{display:none!important}}`;
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
   const container = document.getElementById('deck-container');
-  const el = Object.assign(document.createElement('div'), {className: 'pill'});
+  // deck-widget-save-image: the save-image button leaves elements with that class out of its picture, as it does itself
+  const el = Object.assign(document.createElement('div'), {className: 'pill deck-widget-save-image'});
   el.innerHTML = `    <button class="play" aria-label="Play">${I.play}</button>
     <button class="ib prev" aria-label="Previous month">${I.prev}</button><span class="when"><b></b><small></small></span><button class="ib next" aria-label="Next month">${I.next}</button>
     <div class="open"><button class="back" hidden title="Back to all years"></button><div class="tw">
       <div class="tape"><div class="rail"></div><div class="tks"></div><div class="ticks"></div></div>
-      <div class="track"><div class="bubble"></div><div class="knob" tabindex="0" role="slider" aria-label="Month"></div></div></div></div>
+      <div class="track"><div class="bubble"></div><div class="knob" tabindex="0" role="slider" aria-label="Month" aria-valuemin="0" aria-valuemax="${T - 1}"></div></div></div></div>
     <button class="speed" title="Playback speed" aria-label="Playback speed 1 times">1×</button>`;
-  const btn = Object.assign(document.createElement('button'), {className: 'ts-btn', type: 'button', title: 'Hide the time slider', innerHTML: I.clockPlay});
+  const btn = Object.assign(document.createElement('button'), {className: 'ts-btn deck-widget-save-image', type: 'button', title: 'Hide the time slider', innerHTML: I.clockPlay});
   btn.setAttribute('aria-pressed', 'true');
   container.append(el, btn);
   for (const x of [el, btn]) for (const t of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'touchstart', 'touchmove', 'touchend', 'click', 'dblclick', 'wheel', 'contextmenu'])
@@ -298,9 +305,7 @@
   }
   // The legend follows the slider: "Number of years with fire, Nov 2000 – Jul 2016", "Years since fire, to Jul 2016"
   // or "Burned area, Jul 2016" (whose one row then gives that month's km², written like the workflow's legend).
-  const PREFIX = MONTH ? 'Burned area' : TSF ? 'Years since fire' : 'Number of years with fire';
-  const title = MONTH ? i => `Burned area, ${fmt(i)}` : TSF ? i => `Years since fire, to ${fmt(i)}` : i => `Number of years with fire, ${D.since_label} \u2013 ${fmt(i)}`;
-  const burnedLabel = i => `${D.km2[i].toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1})} km² burned`;
+  const title = i => D.titles[i], burnedLabel = i => D.labels[i];  // worded in Python, as the workflow's legend
   const labelOf = li => [...li.childNodes].reverse().find(n => n.textContent.trim());  // the row's text, after its colour swatch
   function unlockLegend() {  // hidden: give the legend back its own width and digits, exactly as the workflow drew it
     const box = container.querySelector('.ecoscope-legend-widget'); if (!box) return;
@@ -308,9 +313,9 @@
     box.querySelectorAll('*').forEach(e => { e.style.fontVariantNumeric = ''; });
   }
   function setLegend(i) {
-    const t = [...container.querySelectorAll('.ecoscope-legend-widget *')].find(e => e.childElementCount === 0 && e.textContent.startsWith(PREFIX));
+    const t = legendTitle();
     if (!t) return;
-    const box = t.closest('.ecoscope-legend-widget'), rows = [...box.querySelectorAll('li')];
+    const box = t.closest('.ecoscope-legend-widget'), rows = legendRows();
     if (!box.style.minWidth) {  // lock the box at its widest month so it doesn't jump while playing
       t.style.fontVariantNumeric = 'tabular-nums';  // every year the same width, so the widest month name is enough
       let w = 0;
@@ -326,12 +331,13 @@
     // years burned counts the calendar years the period touches.
     if (!TCOL) readColours();  // read the colours before any row is hidden
     const longest = TSF ? Math.floor((untilOf(i) - SINCE) / DAY) / 365.25 : yOf(i) - +D.since_label.slice(-4) + 1;
-    rows.filter(li => !li.textContent.startsWith('No fire since')).forEach((li, k) => { li.style.display = EDGES[k] <= longest ? '' : 'none'; });
+    rows.filter(li => !isGrey(li)).forEach((li, k) => { li.style.display = EDGES[k] <= longest ? '' : 'none'; });
   }
   function update() {
     setLegend(cur);
     $('.when b').textContent = $('.bubble').textContent = fmt(cur);
     $('.when small').textContent = `${D.km2[cur].toLocaleString()} km²`;
+    $('.knob').setAttribute('aria-valuenow', cur);
     $('.knob').setAttribute('aria-valuetext', `${fmt(cur)}, ${D.km2[cur]} km² burned`);
     if (dragging) render(); else glide(cur);
   }
