@@ -1,9 +1,14 @@
+from decimal import Decimal
+
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
+from pydantic import TypeAdapter
 from wt_registry.jsonschema import jsonschema_from_task_func
 
 from ecoscope.platform.tasks.results import create_single_value_widget_single_view, summarize_general_value
+from ecoscope.platform.tasks.transformation._unit import Quantity
 
 VALUE_DF = pd.DataFrame({"value": [2, 3, 3, 8]})
 NUMBER_STATISTICS = ["sum", "mean", "min", "max", "median"]
@@ -89,8 +94,37 @@ def test_unique_count_takes_any_kind_of_column(values):
     assert _shown(pd.DataFrame({"value": values}), statistic="nunique") == "2"
 
 
+@pytest.mark.parametrize("statistic", ["count", "nunique", *NUMBER_STATISTICS])
+@pytest.mark.parametrize("dtype", ["int64", "Int64", "float64"])
+def test_the_value_can_be_stored_as_json(statistic, dtype):
+    quantity = summarize_general_value(VALUE_DF.astype(dtype), statistic=statistic, unit="animals")
+    stored = TypeAdapter(Quantity)
+    assert stored.validate_json(stored.dump_json(quantity)) == quantity
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pd.Series([Decimal("1.5"), None, Decimal("2.5")], dtype="object"),
+        pd.Series([Decimal("1.5"), None, Decimal("2.5")], dtype=pd.ArrowDtype(pa.decimal128(10, 2))),
+        pd.Series([1, None, 3], dtype="object"),
+        pd.Series([1, pd.NA, 3.0], dtype="object"),
+    ],
+    ids=["decimal", "arrow decimal", "integers and none", "numbers and NA"],
+)
+def test_a_number_column_is_summarized_however_it_is_stored(values):
+    df = pd.DataFrame({"value": values})
+    assert _shown(df, statistic="sum", decimal_places=1) == "4.0"
+    assert _shown(df, statistic="mean", decimal_places=1) == "2.0"
+    assert type(summarize_general_value(df, statistic="sum").value) is float
+
+
 @pytest.mark.parametrize("statistic", NUMBER_STATISTICS)
-@pytest.mark.parametrize("values", [["a", "b"], [True, False], pd.to_datetime(["2026-01-01", "2026-01-02"])])
+@pytest.mark.parametrize(
+    "values",
+    [["a", "b"], ["1", "2"], [True, False], [True, None], pd.to_datetime(["2026-01-01", "2026-01-02"])],
+    ids=["text", "digits as text", "boolean", "boolean and none", "time"],
+)
 def test_a_number_statistic_of_another_kind_of_column_names_the_fields(statistic, values):
     with pytest.raises(ValueError, match="Column: choose a number column, or set Statistic to Count or Unique count."):
         summarize_general_value(pd.DataFrame({"value": values}), statistic=statistic)

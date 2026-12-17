@@ -10,6 +10,7 @@ from ecoscope.platform.tasks.results._general_chart import _STATISTIC_TITLES, St
 from ecoscope.platform.tasks.transformation._unit import Quantity
 
 _STATISTICS: tuple[Statistic, ...] = ("count", "sum", "mean", "min", "max", "median", "nunique")
+_NUMBER_KINDS = ("integer", "floating", "mixed-integer-float")
 
 
 def _unique_count(values: pd.Series) -> int:
@@ -70,14 +71,22 @@ def summarize_general_value(
     if statistic == "count":
         return Quantity(value=len(dataframe), unit=label, decimal_places=0)
     if "value" not in dataframe.columns:
-        kind = "column" if statistic == "nunique" else "number column"
-        raise ValueError(f"Column: choose a {kind}, or set Statistic to Count.")
+        wanted = "column" if statistic == "nunique" else "number column"
+        raise ValueError(f"Column: choose a {wanted}, or set Statistic to Count.")
 
     values = dataframe["value"]
     if statistic == "nunique":
         return Quantity(value=_unique_count(values), unit=label, decimal_places=0)
     if values.isna().all():
         return None
+    # Decimals and numbers stored as objects become floats. Text that looks like numbers stays text.
+    kind = pd.api.types.infer_dtype(values)
+    if kind == "decimal" or (values.dtype == object and kind in _NUMBER_KINDS):
+        values = values.dropna().astype("float64")
     if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
         raise ValueError("Column: choose a number column, or set Statistic to Count or Unique count.")
-    return Quantity(value=values.agg(statistic), unit=label, decimal_places=decimal_places)
+    result = values.agg(statistic)
+    # A numpy number cannot be written as JSON.
+    return Quantity(
+        value=result.item() if hasattr(result, "item") else result, unit=label, decimal_places=decimal_places
+    )
