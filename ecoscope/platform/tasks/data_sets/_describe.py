@@ -84,8 +84,16 @@ def _with_reporter_columns(df: Any) -> Any:
 
 
 def _with_warehouse_categories(df: Any, client: EarthRangerSource) -> Any:
-    """Warehouse patrol events carry no category; it is their event type's."""
-    if "event_category" in df.columns or (warehouse := as_backends(client).warehouse) is None:
+    """Warehouse patrol events carry no category; it is their event type's.
+
+    `EventGDF` fills a missing `event_category` with the text "None" when the events are
+    unpacked, so a column holding only that or nulls counts as no category.
+    """
+    if "event_category" in df.columns:
+        current = df["event_category"]
+        if not (current.isna() | (current == "None")).all():
+            return df
+    if (warehouse := as_backends(client).warehouse) is None:
         return df
     try:
         types = warehouse.get_event_types().to_pandas()
@@ -107,9 +115,9 @@ def add_details_to_patrol_events(
 
     Patrol events from the EarthRanger API come without their details; this fetches them
     50 ids a request. A frame that already has `event_details` (the warehouse path) is
-    not fetched; its `event_category`, if missing, is read from the event types, or left null
-    if they cannot be read. A frame with columns always comes back with `event_category` and
-    `reported_by`, null where unknown.
+    not fetched; its `event_category`, if missing or only the "None" that `EventGDF` fills
+    in, is read from the event types, or left as it is if they cannot be read. A frame with
+    columns always comes back with `event_category` and `reported_by`, null where unknown.
     """
     if not df.empty and {"event_details", "event_type"} <= set(df.columns):
         df = _with_warehouse_categories(df, client)

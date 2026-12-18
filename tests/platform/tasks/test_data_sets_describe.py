@@ -673,6 +673,34 @@ def test_warehouse_patrol_events_get_the_category_of_their_type():
     assert api.calls == [] and "event_category" not in events.columns
 
 
+def test_warehouse_patrol_events_replace_the_placeholder_category_the_events_schema_fills_in():
+    """Unpacked patrol events reach this task with `event_category` set to "None" by `EventGDF`."""
+    events = _patrol_events(["e1", "e2", "e3"]).assign(
+        event_type=["fire", "uncategorised", "unregistered"],
+        event_details=[{}, {}, {}],
+        event_category=["None", pd.NA, None],
+        reported_by=[{"name": "None"}] * 3,
+    )
+    api = _EventsApi(known={"e1"})
+    out = add_details_to_patrol_events(events, client=EarthRangerBackends(api=api, warehouse=_EventTypesWarehouse()))
+    assert out["event_category"].tolist() == ["monitoring", None, None]
+    assert api.calls == [] and events["event_category"].iloc[0] == "None"
+
+
+def test_warehouse_patrol_events_keep_the_categories_they_already_have():
+    class _Unused:
+        def get_event_types(self):
+            raise AssertionError("not needed")
+
+    events = _patrol_events(["e1", "e2"]).assign(
+        event_type="fire", event_details=[{}, {}], event_category=["security", "None"]
+    )
+    out = add_details_to_patrol_events(
+        events, client=EarthRangerBackends(api=_EventsApi(known=set()), warehouse=_Unused())
+    )
+    assert out["event_category"].tolist() == ["security", "None"]
+
+
 def test_warehouse_patrol_events_come_without_categories_when_the_event_types_cannot_be_read(caplog):
     class _Failing:
         def get_event_types(self):
