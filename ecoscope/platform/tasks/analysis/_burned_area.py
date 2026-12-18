@@ -1,4 +1,4 @@
-"""Fire frequency and time since fire from a monthly burned area collection (MODIS MCD64A1).
+"""Fire frequency, time since fire and burned area by month from a monthly burned area collection (MODIS MCD64A1).
 
 Both maps use fixed class breaks so they stay comparable between areas and runs.
 """
@@ -6,7 +6,7 @@ Both maps use fixed class breaks so they stay comparable between areas and runs.
 import logging
 from datetime import datetime
 from functools import reduce
-from typing import Annotated, Literal, Sequence
+from typing import Annotated, Any, Literal, Sequence
 
 from pydantic import BaseModel, Field, model_validator
 from wt_registry import register
@@ -102,6 +102,25 @@ def _rgba(hex_color: str) -> str:
     return f"rgba({r}, {g}, {b}, {_alpha(hex_color):.2g})"
 
 
+_TITLES = {
+    "years_burned": "Number of years with fire, {since:%b %Y} – {until:%b %Y}",
+    "years_since_fire": "Years since fire, to {until:%b %Y}",
+    "burned_by_month": "Burned area, {until:%b %Y}",
+}
+
+
+def _title(metric: str, since: datetime, until: datetime) -> str:
+    return _TITLES[metric].format(since=since, until=until)
+
+
+def _unburned_label(since: datetime) -> str:
+    return f"No fire since {since:%b %Y}"
+
+
+def _burned_label(km2: float) -> str:
+    return f"{km2:,.1f} km² burned"
+
+
 def _ms(t: datetime) -> int:
     return int(t.timestamp() * 1000)
 
@@ -177,6 +196,15 @@ def _class_index(img, edges: Sequence[float]):
     return reduce(lambda acc, e: acc.add(img.gte(e)), edges[1:], ee.Image(0))
 
 
+def _month_km2(img, geom):
+    """Area that burned in one monthly image inside `geom`, in km², counted on MODIS's own grid."""
+    import ee
+
+    area = img.gt(0).selfMask().multiply(ee.Image.pixelArea())
+    total = area.reduceRegion(ee.Reducer.sum(), geom, crs=img.projection(), maxPixels=1e10).get("BurnDate")
+    return ee.Number(total).divide(1e6)
+
+
 def _ee_geometry(aoi: AnyGeoDataFrame):
     """The AOI's shapes merged into one Earth Engine geometry."""
     import ee
@@ -225,7 +253,7 @@ def create_fire_frequency_layer(
         _class_index(years, edges).updateMask(years.gte(edges[0])).visualize(min=0, max=len(labels) - 1, palette=colors)
     )
     legend = LegendSegment(
-        title=f"Years burned, {time_range.since:%b %Y} – {time_range.until:%b %Y}",
+        title=_title("years_burned", time_range.since, time_range.until),
         # longest: calendar years the period touches
         values=_legend_values(labels, colors, edges, time_range.until.year - time_range.since.year + 1),
     )
@@ -273,9 +301,33 @@ def create_time_since_fire_layer(
         never = idx.unmask(-1).eq(-1).selfMask()
         under = never.visualize(palette=[unburned_color[:7]], opacity=_alpha(unburned_color))
         vis = ee.ImageCollection([under, vis]).mosaic()
-        values.append(LegendValue(label=f"No fire since {time_range.since:%b %Y}", color=_rgba(unburned_color)))
-    legend = LegendSegment(title=f"Years since fire, to {time_range.until:%b %Y}", values=values)
+        values.append(LegendValue(label=_unburned_label(time_range.since), color=_rgba(unburned_color)))
+    legend = LegendSegment(title=_title("years_since_fire", time_range.since, time_range.until), values=values)
     return _thumbnail_layer(vis, aoi, opacity, legend)
+
+
+@register(tags=["io"])
+def create_burned_area_by_month_layer(
+    client: EarthEngineClient,
+    aoi: Annotated[AnyGeoDataFrame, Field(description="Area of interest")],
+    image: Annotated[str, Field(description="Earth Engine image collection with a monthly BurnDate band")],
+    time_range: Annotated[TimeRange, Field(description="Analysis period; the map shows its last month")],
+    color: Annotated[str, Field(title="Burned Colour", description="Hex colour for burned areas.", pattern=_HEX)] = (
+        "#F21E08"
+    ),
+    opacity: Annotated[float, AdvancedField(0.9, title="Fire Layer Opacity", ge=0.0, le=1.0)] = 0.9,
+) -> BitmapLayerDefinition:
+    """Map of the area that burned in the last month of `time_range` (or of the newest image, if the data
+    stops earlier), in one colour; the legend gives that month's burned km²."""
+    aoi = ensure_wgs84(aoi)
+    time_range = data_period(image, time_range)
+    last = _burn_dates(image, time_range).sort("system:time_start", False).first()
+    km2 = round(_month_km2(last, _ee_geometry(aoi)).getInfo() or 0, 1)  # rounded like the slider's km²
+    legend = LegendSegment(
+        title=_title("burned_by_month", time_range.since, time_range.until),
+        values=[LegendValue(label=_burned_label(km2), color=_rgba(color))],
+    )
+    return _thumbnail_layer(last.gt(0).selfMask().visualize(palette=[color]), aoi, opacity, legend)
 
 
 _BAND_DESCRIPTIONS = {
@@ -343,3 +395,161 @@ def export_fire_geotiff(
     name = str(aoi["name"].iloc[0]) if "name" in aoi.columns else "aoi"
     filename = f"{metric}_{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')}.tif"
     return _persist_bytes(content, root_path, filename)
+
+
+# --- Time slider: the data the map's slider redraws each month from, and the script, added to the map page ---
+
+_SLIDER_DAY_OFFSET = 64  # time since fire: burn day as days from the 1st of its month + 64 (fits a byte; 0 = no burn)
+
+
+def _gray_png(band) -> str:
+    """One uint8 band as a lossless 8-bit grayscale PNG data URL (the slider unpacks these itself)."""
+    import base64
+    import struct
+    import zlib
+
+    h, w = band.shape
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\x00" + band[y].tobytes() for y in range(h))  # filter 0 on every row
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def _download(url: str) -> bytes:
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util import Retry
+
+    # Earth Engine sometimes drops a picture download: up to 3 more tries, waiting longer each time
+    retry = HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504]))
+    with requests.Session() as session:
+        session.mount("https://", retry)
+        session.mount("http://", retry)
+        response = session.get(url, timeout=300)
+        response.raise_for_status()
+        return response.content
+
+
+def _picture_bands(images: list, geom) -> tuple[list, Any]:
+    """Up to 3 uint8 images as one picture's R, G, B, asked for exactly like the map's own picture
+    (`_thumbnail_layer`), so the pixels line up. Returns the bands and the alpha (share inside the outline)."""
+    import ee
+    from rasterio.io import MemoryFile  # type: ignore[import-untyped]
+
+    padded = images + [ee.Image(0).toUint8()] * (3 - len(images))
+    vis = (
+        ee.Image(padded).rename(["r", "g", "b"]).visualize(bands=["r", "g", "b"], min=0, max=255)
+    )  # values pass through
+    url = vis.clip(geom).getThumbURL({"region": geom, "dimensions": 1024, "format": "png", "crs": "EPSG:3857"})
+    with MemoryFile(_download(url)) as mem, mem.open() as src:
+        rgba = src.read()
+    alpha = rgba[3].copy()
+    rgb = rgba[:3]
+    rgb[:, alpha == 0] = 0  # outside the area: no burn
+    return [rgb[k].copy() for k in range(len(images))], alpha
+
+
+def _slider_data(image: str, time_range: TimeRange, aoi: AnyGeoDataFrame, metric: str) -> dict:
+    """Everything the slider needs for one area, from the same collection, period and picture grid as the map."""
+    import warnings
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timezone
+
+    import ee
+    from rasterio.errors import NotGeoreferencedWarning  # type: ignore[import-untyped]
+
+    geom = _ee_geometry(aoi)
+    coll = _burn_dates(image, time_range).sort("system:time_start")  # pictures in the same order as `months`
+
+    def km2(img):
+        return ee.Feature(None, {"km2": _month_km2(img, geom), "start": img.get("system:time_start")})
+
+    feats = sorted(ee.FeatureCollection(coll.map(km2)).getInfo()["features"], key=lambda f: f["properties"]["start"])
+    starts = [datetime.fromtimestamp(f["properties"]["start"] / 1000, timezone.utc) for f in feats]
+    months = [f"{d:%Y-%m}" for d in starts]
+    km2s = [round(f["properties"]["km2"] or 0, 1) for f in feats]
+    data: dict = {
+        "metric": metric,
+        "months": months,
+        "km2": km2s,
+        # the slider finds the fire legend by its last title
+        "titles": [_title(metric, time_range.since, d) for d in starts[:-1]]
+        + [_title(metric, time_range.since, time_range.until)],
+        "unburned": _unburned_label(time_range.since) if metric == "years_since_fire" else None,
+        "labels": [_burned_label(k) for k in km2s] if metric == "burned_by_month" else None,
+        "since_ms": _ms(time_range.since),
+        "since_label": f"{time_range.since:%b %Y}",  # as the workflow's legend writes it
+        "until_ms": _ms(time_range.until),
+    }
+
+    if metric == "years_burned":
+        years = sorted({d.year for d in starts})
+
+        def first_month(y):  # month of the year's first burn, 0 if it didn't burn
+            def month(img):
+                m = ee.Date(img.get("system:time_start")).get("month")
+                return ee.Image.constant(m).toUint8().updateMask(img.gt(0))
+
+            return coll.filter(ee.Filter.calendarRange(y, y, "year")).map(month).min().unmask(0).toUint8()
+
+        images, data["edges"], data["years"] = ([first_month(y) for y in years], _BURNED_EDGES, years)
+    else:
+        imgs = coll.toList(len(months))
+
+        def day_code(i):  # BurnDate (day of year) as days from the 1st of its month + offset; 0 where it didn't burn
+            img = ee.Image(imgs.get(i))
+            first = ee.Date(img.get("system:time_start")).getRelative("day", "year").add(1)
+            return img.subtract(first).add(_SLIDER_DAY_OFFSET).updateMask(img.gt(0)).unmask(0).toUint8()
+
+        images, data["edges"], data["off"] = (
+            [day_code(i) for i in range(len(months))],
+            _SINCE_EDGES,
+            _SLIDER_DAY_OFFSET,
+        )
+
+    # the PNGs carry no position; filtered around the pool because catch_warnings is not thread-safe
+    with warnings.catch_warnings(), ThreadPoolExecutor(4) as pool:
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        parts = list(pool.map(lambda k: _picture_bands(images[k : k + 3], geom), range(0, len(images), 3)))
+    if not parts:
+        raise ValueError("no MODIS images in the period")
+    bands, alpha = [b for part, _ in parts for b in part], parts[0][1]
+    assert all((a == alpha).all() for _, a in parts), "every picture should have the same area outline"
+    data["H"], data["W"] = alpha.shape
+    data["aoi"] = _gray_png(alpha)
+    data["bands" if metric == "years_burned" else "days"] = [_gray_png(b) for b in bands]
+    return data
+
+
+def _embed_slider(map_html: str, data: dict) -> str:
+    import json
+    from importlib.resources import files
+
+    script = files(__package__).joinpath("fire_time_slider.js").read_text()
+    end = map_html.rindex("</body>")
+    return map_html[:end] + f"<script>const D = {json.dumps(data)};</script><script>{script}</script>" + map_html[end:]
+
+
+@register(tags=["io"])
+def add_fire_time_slider(
+    client: EarthEngineClient,
+    map_html: Annotated[str, Field(description="The map page from fit_map_to_data", exclude=True)],
+    aoi: Annotated[AnyGeoDataFrame, Field(description="Area of interest", exclude=True)],
+    image: Annotated[str, Field(description="Earth Engine image collection with a monthly BurnDate band")],
+    time_range: Annotated[TimeRange, Field(description="Analysis period")],
+    metric: Annotated[
+        Literal["years_burned", "years_since_fire", "burned_by_month"], Field(description="Which fire map this is")
+    ],
+) -> Annotated[str, Field()]:
+    """Add a time slider to a fire map: move the end of the period month by month and the map, its legend
+    and the area burned that month follow, exactly as the workflow would draw them for that period."""
+    aoi = ensure_wgs84(aoi)
+    return _embed_slider(map_html, _slider_data(image, data_period(image, time_range), aoi, metric))

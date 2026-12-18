@@ -148,7 +148,7 @@ def test_grey_unburned_is_the_last_legend_entry(legend_of):
 
 def test_frequency_legend_names_the_clamped_period(legend_of):
     legend = legend_of("create_fire_frequency_layer", palette=FirePalette(preset="YlOrRd"))
-    assert legend.title == "Years burned, Nov 2000 – Sep 2026"
+    assert legend.title == "Number of years with fire, Nov 2000 – Sep 2026"
 
 
 def test_rgba_reads_an_alpha_byte():
@@ -267,7 +267,7 @@ def test_data_period_clamps_to_the_modis_record(client):
 @pytest.mark.parametrize(
     "task, title, kwargs",
     [
-        ("create_fire_frequency_layer", "Years burned, Jan 2015 – Dec 2020", {}),
+        ("create_fire_frequency_layer", "Number of years with fire, Jan 2015 – Dec 2020", {}),
         ("create_time_since_fire_layer", "Years since fire, to Dec 2020", {"unburned_color": "#D9D9D966"}),
     ],
 )
@@ -314,3 +314,225 @@ def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
         assert set(np.unique(inside)) <= set(range(7))  # whole years, at most the 6 the period touches
     else:
         assert inside.min() >= -1 and burned.max() <= 6  # -1 = no fire; never more than the period's length
+
+
+# The time slider: `_slider_data` (Earth Engine) is mocked; these check what the task does with it.
+
+_MAP = "<html><head></head><body><div id='deck-container'></div><script>draw()</script></body></html>"
+
+
+@pytest.fixture
+def slider(monkeypatch):
+    """Run add_fire_time_slider with Earth Engine mocked; `seen` records what `_slider_data` was asked for."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    seen = []
+    monkeypatch.setattr(ba, "data_period", lambda image, tr: tr)
+
+    def fake_data(image, time_range, aoi, metric):
+        seen.append({"time_range": time_range, "aoi": aoi, "metric": metric})
+        return {"metric": metric, "months": ["2016-07"]}
+
+    monkeypatch.setattr(ba, "_slider_data", fake_data)
+    aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+
+    def run(map_html=_MAP, aoi=aoi, time_range=_period((2000, 11, 1), (2016, 7, 31)), metric="years_burned"):
+        return ba.add_fire_time_slider(
+            client=None, map_html=map_html, aoi=aoi, image="X", time_range=time_range, metric=metric
+        )
+
+    run.seen = seen
+    run.ba = ba
+    return run
+
+
+def test_slider_is_added_once_before_body_end(slider):
+    out = slider()
+    assert out.count("const D = ") == 1
+    assert out.index("const D = ") < out.rindex("</body>")
+    start = out.index("<script>const D = ")
+    end = out.rindex("</body>")
+    assert out[:start] + out[end:] == _MAP  # nothing else on the page changes
+    assert '"metric": "years_burned"' in out
+
+
+def test_slider_script_is_packaged():
+    from importlib.resources import files
+
+    assert files("ecoscope.platform.tasks.analysis").joinpath("fire_time_slider.js").read_text().strip()
+
+
+def test_data_carries_the_real_period_end(slider, monkeypatch):
+    from datetime import datetime, timezone
+
+    end = datetime(2016, 7, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(slider.ba, "data_period", lambda image, tr: tr.model_copy(update={"until": min(tr.until, end)}))
+    slider(time_range=_period((2000, 11, 1), (2026, 12, 31)))
+    assert slider.seen[0]["time_range"].until == end
+
+
+def test_each_area_gets_its_own_data(slider):
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    a = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+    b = gpd.GeoDataFrame({"name": ["b"]}, geometry=[box(36, -1, 36.1, -0.9)], crs="EPSG:4326")
+    slider(aoi=a)
+    slider(aoi=b, metric="years_since_fire")
+    assert [s["aoi"].total_bounds.tolist() for s in slider.seen] == [a.total_bounds.tolist(), b.total_bounds.tolist()]
+    assert [s["metric"] for s in slider.seen] == ["years_burned", "years_since_fire"]
+
+
+@pytest.mark.io
+@pytest.mark.parametrize(
+    "metric, task, kwargs",
+    [
+        ("years_burned", "create_fire_frequency_layer", {}),
+        ("years_since_fire", "create_time_since_fire_layer", {"unburned_color": "#D9D9D966"}),
+    ],
+)
+def test_slider_data_matches_the_period(client, mara, metric, task, kwargs):
+    import base64
+    import json
+    import re
+    import struct
+
+    import ee
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    period = _period((2015, 1, 1), (2020, 12, 31, 23, 59, 59))
+    page = ba.add_fire_time_slider(
+        client=client, map_html=_MAP, aoi=mara, image=_MODIS, time_range=period, metric=metric
+    )
+    d = json.loads(re.search(r"const D = (\{.*?\});</script>", page).group(1))
+    layer = getattr(ba, task)(
+        client=client, aoi=mara, image=_MODIS, time_range=period, palette=FirePalette(preset="YlOrRd"), **kwargs
+    )
+    png = base64.b64decode(layer.image.split(",", 1)[1])
+    assert (d["W"], d["H"]) == struct.unpack(">II", png[16:24])  # same picture grid as the map
+    assert d["months"][0] == "2015-01" and d["months"][-1] == "2020-12" and len(d["months"]) == len(d["km2"]) == 72
+    assert d["since_label"] == "Jan 2015" and d["edges"] == (
+        ba._BURNED_EDGES if metric == "years_burned" else ba._SINCE_EDGES
+    )
+    pictures = d["bands"] if metric == "years_burned" else d["days"]
+    assert len(pictures) == (6 if metric == "years_burned" else 72)
+    # the slider finds the fire legend by its title, from Python
+    assert d["titles"][-1] == layer.legend.title and len(d["titles"]) == 72
+    jul = {
+        "years_burned": "Number of years with fire, Jan 2015 – Jul 2016",
+        "years_since_fire": "Years since fire, to Jul 2016",
+    }
+    assert d["titles"][d["months"].index("2016-07")] == jul[metric]
+    assert d["unburned"] == (layer.legend.values[-1].label if metric == "years_since_fire" else None)
+    jul16 = ee.ImageCollection(_MODIS).filterDate("2016-07-01", "2016-08-01").first().select("BurnDate")
+    total = (
+        jul16.gt(0)
+        .selfMask()
+        .multiply(ee.Image.pixelArea())
+        .reduceRegion(ee.Reducer.sum(), ba._ee_geometry(mara), crs=jul16.projection(), maxPixels=1e10)
+        .get("BurnDate")
+        .getInfo()
+    )
+    assert abs(d["km2"][d["months"].index("2016-07")] - total / 1e6) <= 0.1
+
+
+@pytest.mark.parametrize("km2, label", [(2106.74, "2,106.7 km² burned"), (None, "0.0 km² burned")])
+def test_month_legend_names_the_last_month_and_its_area(legend_of, monkeypatch, km2, label):
+    from unittest.mock import MagicMock
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    monkeypatch.setattr(ba, "_month_km2", lambda img, geom: MagicMock(getInfo=lambda: km2), raising=False)
+    monkeypatch.setattr(ba, "_ee_geometry", lambda aoi: MagicMock())
+    legend = legend_of("create_burned_area_by_month_layer", color="#F21E08")
+    assert legend.title == "Burned area, Sep 2026"  # the clamped end
+    assert [(v.label, v.color) for v in legend.values] == [(label, "rgba(242, 30, 8, 1)")]
+
+
+def test_slider_offers_the_month_metric():
+    import typing
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    metric = typing.get_type_hints(ba.add_fire_time_slider, include_extras=True)["metric"]
+    assert typing.get_args(typing.get_args(metric)[0]) == ("years_burned", "years_since_fire", "burned_by_month")
+
+
+@pytest.mark.io
+def test_month_layer_and_slider_agree(client, mara):
+    import base64
+    import json
+    import re
+    import struct
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    period = _period((2015, 1, 1), (2020, 12, 31, 23, 59, 59))
+    layer = ba.create_burned_area_by_month_layer(client=client, aoi=mara, image=_MODIS, time_range=period)
+    page = ba.add_fire_time_slider(
+        client=client, map_html=_MAP, aoi=mara, image=_MODIS, time_range=period, metric="burned_by_month"
+    )
+    d = json.loads(re.search(r"const D = (\{.*?\});</script>", page).group(1))
+    png = base64.b64decode(layer.image.split(",", 1)[1])
+    assert (d["W"], d["H"]) == struct.unpack(">II", png[16:24])  # same picture grid as the map
+    assert layer.legend.title == "Burned area, Dec 2020" and len(d["days"]) == len(d["months"]) == 72
+    assert [v.label for v in layer.legend.values] == [f"{d['km2'][-1]:,.1f} km² burned"] == d["labels"][-1:]
+    assert d["titles"][-1] == layer.legend.title and len(d["labels"]) == 72
+
+
+@pytest.mark.parametrize("failures, ok", [(3, True), (4, False)])
+def test_download_retries_three_times(monkeypatch, failures, ok):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import requests
+    from urllib3.util import Retry
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    calls = []
+
+    class Flaky(BaseHTTPRequestHandler):  # 503 for the first `failures` requests, then the picture
+        def do_GET(self):
+            calls.append(self.path)
+            self.send_response(503 if len(calls) <= failures else 200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"png")
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Flaky)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(Retry, "sleep", lambda self, response=None: None)  # skip the back-off waits
+    url = f"http://127.0.0.1:{server.server_address[1]}/picture.png"
+    try:
+        if ok:
+            assert ba._download(url) == b"png"
+        else:
+            with pytest.raises(requests.RequestException):
+                ba._download(url)
+    finally:
+        server.shutdown()
+    assert len(calls) == 4
+
+
+def test_a_period_with_no_images_is_an_error(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    monkeypatch.setattr(ba, "_ee_geometry", lambda aoi: MagicMock())
+    monkeypatch.setattr(ba, "_burn_dates", lambda image, time_range: MagicMock())
+    monkeypatch.setattr("ee.FeatureCollection", lambda coll: MagicMock(getInfo=lambda: {"features": []}))
+    aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+    with pytest.raises(ValueError, match="no MODIS images"):
+        ba._slider_data("X", _period((2000, 11, 1), (2000, 11, 30)), aoi, "years_since_fire")
