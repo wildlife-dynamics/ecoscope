@@ -155,6 +155,13 @@ def test_create_single_value_widget_single_view_decimal_places():
     )
 
 
+def test_create_single_value_widget_single_view_takes_the_values_own_unit_text_and_decimals():
+    data = Quantity(value=12, unit="animals", decimal_places=0)
+
+    widget = create_single_value_widget_single_view("A Great Value", data)
+    assert widget.data == "12 animals"
+
+
 def test_create_table_widget_single_view():
     title = "A Great Table"
     view = (("month", "=", "january"), ("year", "=", "2022"))

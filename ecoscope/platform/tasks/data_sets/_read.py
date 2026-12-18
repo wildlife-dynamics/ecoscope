@@ -36,6 +36,7 @@ from ._sources import (
     SubjectNsdTable,
     SubjectRelocationsTable,
     SubjectTrajectoriesTable,
+    ValueTable,
     slots_of,
 )
 
@@ -270,6 +271,31 @@ def read_pie_chart_table(
         order. An optional slot left unbound has no column.
     """
     return cast(AnyDataFrameOrEmpty, _read_table(data_set_roots, source, "table", only_slots=True))
+
+
+@register()
+def read_value_table(
+    data_set_roots: DataSetRoots,
+    source: Annotated[ValueTable, Field(title="")],
+) -> Annotated[AnyDataFrameOrEmpty, Field()]:
+    """Read a table for a single value, its bound column named after the input's slot.
+
+    As `read_data_set_table`, with the slot of `ValueTable`. Errors name this input
+    `table`.
+
+    Args:
+        data_set_roots: JSON map of data set ids to results roots.
+        source: The data set and table to read, and the column chosen for the slot.
+
+    Returns:
+        A DataFrame of only the `value` column or, without a chosen column, of a `row`
+        column that numbers the table's rows.
+    """
+    df = _read_table(data_set_roots, source, "table", only_slots=True)
+    if not len(df.columns):
+        # A frame without columns counts as empty, and loses its rows in the step cache.
+        return cast(AnyDataFrameOrEmpty, pd.DataFrame({"row": range(len(df))}))
+    return cast(AnyDataFrameOrEmpty, df)
 
 
 @register()

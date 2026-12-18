@@ -1,7 +1,8 @@
 import astropy.units as u  # type: ignore[import-untyped]
 import pytest
+from pydantic import TypeAdapter
 
-from ecoscope.platform.tasks.transformation._unit import Unit, is_linear_unit_conversion, with_unit
+from ecoscope.platform.tasks.transformation._unit import Quantity, Unit, is_linear_unit_conversion, with_unit
 
 
 def test_apply_unit_conversion():
@@ -61,3 +62,9 @@ def test_unit_labels_cover_every_unit():
     from ecoscope.platform.tasks.transformation._unit import UNIT_LABELS
 
     assert set(UNIT_LABELS) == set(Unit)
+
+
+@pytest.mark.parametrize("unit", [Unit.KILOMETER, "animals", None])
+def test_a_quantity_keeps_its_unit_when_stored_as_json(unit):
+    stored = TypeAdapter(Quantity)
+    assert stored.validate_json(stored.dump_json(Quantity(1, unit))).unit == unit
