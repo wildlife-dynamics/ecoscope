@@ -135,6 +135,26 @@ class PieChartTable(DataSetTable):
     columns: PieChartColumns = Field(default_factory=PieChartColumns, title="Columns", description=_CHART_COLUMNS_HELP)
 
 
+class ValueColumns(SlotColumns):
+    value: str | SkipJsonSchema[None] = column_slot(
+        "value",
+        ["number", "category", "multi_category", "boolean", "text", "time", "id", "other"],
+        optional=True,
+        choice_only=True,
+        label="Column",
+        description=(
+            "Optional. The column the Statistic summarizes: any column for Unique count, a number column "
+            "for the others. Not needed for Count."
+        ),
+    )
+
+
+class ValueTable(DataSetTable):
+    columns: ValueColumns = Field(
+        default_factory=ValueColumns, title="Columns", description="Choose the column the value is computed from."
+    )
+
+
 class PatrolTracksColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
     patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")

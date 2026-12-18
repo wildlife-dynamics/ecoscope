@@ -78,7 +78,10 @@ def is_linear_unit_conversion(original_unit: "Unit | None", new_unit: "Unit | No
 @dataclass
 class Quantity:
     value: int | float
-    unit: Unit | None = None
+    # Free text is shown as it is; only a Unit can be converted. Left to right, so that a Unit read back from JSON
+    # is a Unit again and not its text.
+    unit: Annotated[Unit | str | None, Field(union_mode="left_to_right")] = None
+    decimal_places: int | None = None
 
 
 @register()
