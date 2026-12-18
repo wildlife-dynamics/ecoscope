@@ -62,27 +62,33 @@
       for (let n = 0; n < at.length; n++) if (y < Y || month[n] <= M) cnt[at[n]]++;
     });
     const out = new ImageData(FW, FH), o = out.data;
-    for (let q = 0; q < cnt.length; q++) if (cnt[q]) { const c = TCOL[classOf(cnt[q])], k = q * 4; o[k] = c[0]; o[k + 1] = c[1]; o[k + 2] = c[2]; o[k + 3] = aoi ? aoi[q] : 255; }  // faded where the outline cuts the pixel, as in the workflow
+    seenReset();
+    for (let q = 0; q < cnt.length; q++) if (cnt[q]) {
+      const n = classOf(cnt[q]), c = TCOL[n], a = aoi ? aoi[q] : 255, k = q * 4;  // faded where the outline cuts the pixel, as in the workflow
+      o[k] = c[0]; o[k + 1] = c[1]; o[k + 2] = c[2]; o[k + 3] = a; if (a) SEEN[n] = 1;
+    }
     return out;
   }
   // Time since fire, as the workflow counts it: years from each pixel's last burn to the end of the chosen month,
   // in its classes (< 1, 1–2, 2–5, 5–10, 10–15, 15–20, 20+). Inside the AOI, never burned so far gets the "No fire since" grey.
-  const DAY = 864e5, SINCE = D.since_ms;  // the period's real start
+  const DAY = 864e5;
   // The period's end at month i: the last instant of that month, or for the last month the workflow's own end (which
   // may fall mid-month), so the last month is exactly the workflow's map.
-  const untilOf = i => i === T - 1 ? D.until_ms : Date.UTC(yOf(i), mOf(i), 1) - 1;
+  // Months end on the user's clock (D.tz_ms: their offset from UTC), as the workflow's period does.
+  const untilOf = i => i === T - 1 ? D.until_ms : Date.UTC(yOf(i), mOf(i), 1) - D.tz_ms - 1;
   let last, TCOL, GREY;
   // The fire legend: the title Python wrote for the full period, and the rows under it (other legends on the map are left alone).
   let LT;
   const legendTitle = () => LT?.isConnected ? LT : (LT = [...container.querySelectorAll('.ecoscope-legend-widget .legend-title')].find(e => e.textContent === D.titles[T - 1]));
   const legendRows = () => [...(legendTitle()?.nextElementSibling?.querySelectorAll('li') ?? [])];
-  const isGrey = li => li.textContent.trim() === D.unburned;
-  function readColours() {  // the map's colours (whatever palette was chosen), read once from its legend, before any row is hidden
-    const rows = legendRows();
-    const rgba = li => { const v = li.querySelector('span').style.background.match(/[\d.]+/g).map(Number); return [v[0], v[1], v[2], Math.round((v[3] ?? 1) * 255)]; };
-    const grey = rows.find(isGrey);
-    TCOL = rows.filter(li => li !== grey).map(rgba); GREY = grey ? rgba(grey) : null;
+  function readColours() {  // every class's colour (whatever palette was chosen): from D.classes, as the legend lists only those drawn
+    const rgba = s => { const v = s.match(/[\d.]+/g).map(Number); return [v[0], v[1], v[2], Math.round((v[3] ?? 1) * 255)]; };
+    if (MONTH) return void (TCOL = [rgba(legendRows()[0].querySelector('span').style.background)]);  // its legend's one colour
+    TCOL = D.classes.colors.map(rgba); GREY = D.classes.unburned ? rgba(D.classes.unburned.color) : null;
   }
+  // The classes drawn in the last picture made (the grey last), so the legend lists only what is on the map, as the workflow's does.
+  let SEEN;
+  const seenReset = () => (SEEN ??= new Uint8Array(TCOL.length + 1)).fill(0);
   function composeTsf(i) {
     if (!TCOL) readColours();
     last ??= new Int32Array(FW * FH); last.fill(0);  // day number (days since 1970) of each pixel's latest burn so far; 0 = none
@@ -91,12 +97,16 @@
       for (let n = 0; n < at.length; n++) { const d = base + code[n]; if (d > last[at[n]]) last[at[n]] = d; }
     }
     const until = untilOf(i), out = new ImageData(FW, FH), o = out.data, put = (q, c, a) => { const k = q * 4; o[k] = c[0]; o[k + 1] = c[1]; o[k + 2] = c[2]; o[k + 3] = a; };
+    seenReset();
     for (let q = 0; q < last.length; q++) {
       const a = aoi[q]; if (!a) continue;  // outside the AOI
       if (last[q]) {
-        const y = (until - last[q] * DAY) / (365.25 * DAY);
-        put(q, TCOL[classOf(y)], a);
-      } else if (GREY) put(q, GREY, Math.min(GREY[3], a));  // Earth Engine keeps the smaller of the grey's opacity and the pixel's share inside the outline
+        const n = classOf((until - last[q] * DAY) / (365.25 * DAY));
+        put(q, TCOL[n], a); SEEN[n] = 1;
+      } else if (GREY) {
+        const g = Math.min(GREY[3], a);  // Earth Engine keeps the smaller of the grey's opacity and the pixel's share inside the outline
+        put(q, GREY, g); if (g) SEEN[TCOL.length] = 1;
+      }
     }
     return out;
   }
@@ -131,6 +141,7 @@
       const image = await createImageBitmap(MONTH ? composeMonth(j) : TSF ? composeTsf(j) : composeFreq(j), RAW);
       if (hidden) break;  // the slider was hidden while this month was drawing: leave the original in place
       deckInstance.setProps({layers: deckInstance.props.layers.map(l => isFire(l) ? l.clone({image, opacity: original.opacity}) : l)});
+      if (!MONTH) showRows(SEEN);
     } } finally { busy = false; }
   }
 
@@ -211,7 +222,7 @@
     x.addEventListener(t, e => e.stopPropagation());  // the slider sits inside the map: keep its clicks and drags from panning or zooming the map
   btn.onclick = e => {  // show or hide the slider, instantly
     const show = el.classList.contains('off');
-    if (!show) { stop(); showOriginal(); setLegend(T - 1); unlockLegend(); } else { setLegend(cur); paint(cur); }
+    if (!show) { stop(); showOriginal(); setLegend(T - 1); if (!MONTH) showRows(); unlockLegend(); } else { setLegend(cur); paint(cur); }
     el.classList.toggle('off', !show); btn.setAttribute('aria-pressed', show); btn.title = show ? 'Hide the time slider' : 'Show the time slider';
     if (show) place();
   };
@@ -326,12 +337,22 @@
       box.style.minWidth = Math.ceil(w) + 'px'; box.style.boxSizing = 'border-box';
     }
     t.textContent = title(i);
-    if (MONTH) return void (labelOf(rows[0]).textContent = burnedLabel(i));
-    // Like the workflow, list only the classes the period so far can reach: years since fire counts whole days,
-    // years burned counts the calendar years the period touches.
-    if (!TCOL) readColours();  // read the colours before any row is hidden
-    const longest = TSF ? Math.floor((untilOf(i) - SINCE) / DAY) / 365.25 : yOf(i) - +D.since_label.slice(-4) + 1;
-    rows.filter(li => !isGrey(li)).forEach((li, k) => { li.style.display = EDGES[k] <= longest ? '' : 'none'; });
+    if (MONTH) labelOf(rows[0]).textContent = burnedLabel(i);
+  }
+  // One row per class and the grey, in that order: the workflow's own rows, and for classes its map doesn't draw,
+  // copies of one of them (an earlier month can draw a class the last one doesn't). Shows those drawn, or the workflow's own.
+  let ROWS, OWN;
+  function showRows(seen) {
+    if (!ROWS) {
+      const have = legendRows(); if (!have.length) return;  // nothing drawn on the map, nor in any earlier month
+      const {labels, colors, unburned} = D.classes, all = labels.map((label, k) => [label, colors[k]]);
+      if (unburned) all.push([unburned.label, unburned.color]);
+      ROWS = all.map(([label]) => have.find(li => li.textContent.trim() === label) ?? have[0].cloneNode(true));
+      ROWS.forEach((li, k) => { if (!have.includes(li)) { li.querySelector('span').style.background = all[k][1]; labelOf(li).textContent = all[k][0]; } });
+      OWN = ROWS.map(li => have.includes(li));
+      have[0].parentNode.append(...ROWS);  // class order
+    }
+    ROWS.forEach((li, k) => { li.style.display = (seen ?? OWN)[k] ? '' : 'none'; });
   }
   function update() {
     setLegend(cur);
@@ -388,7 +409,7 @@
   const ready = () => deckInstance.isInitialized && deckInstance.props.layers.some(isFire);
   // Starts shown, on the last month, which is the workflow's own map. Once the map and its legend are up, draw and
   // relabel; an earlier paint gets overwritten by the page's own setup.
-  const legendUp = () => container.querySelector('.ecoscope-legend-widget li');
+  const legendUp = () => legendTitle();
   decode().then(function first() {
     if (!ready() || !legendUp()) return setTimeout(first, 200);
     setLegend(cur); if (!el.classList.contains('off')) setTimeout(() => paint(cur), 300);

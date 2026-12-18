@@ -85,6 +85,23 @@ def test_end_past_the_newest_image_is_clamped_to_that_month():
     assert f"{tr.until:%b %Y}" == "Oct 2026"
 
 
+def test_end_in_an_east_of_utc_zone_names_the_data_month():
+    # Nairobi (UTC+3): MODIS months start at midnight UTC, 03:00 there; the end must still be 31 Oct, not 1 Nov
+    from datetime import datetime, timedelta, timezone
+
+    from ecoscope.platform.tasks.filter._filter import TimeRange, TimezoneInfo
+
+    eat = timezone(timedelta(hours=3))
+    asked = TimeRange(
+        since=datetime(2000, 1, 1, tzinfo=eat),
+        until=datetime(2026, 12, 18, 23, 59, tzinfo=eat),
+        timezone=TimezoneInfo(label="Africa/Nairobi", tzCode="Africa/Nairobi", name="Nairobi", utc_offset="+03:00"),
+    )
+    tr = _clamped(asked, _ms(2000, 11, 1), _ms(2026, 10, 1))
+    assert f"{tr.since:%b %Y}" == "Nov 2000" and f"{tr.until:%b %Y}" == "Oct 2026"
+    assert tr.until == datetime(2026, 11, 1, tzinfo=eat) - timedelta(milliseconds=1)
+
+
 def test_period_inside_the_record_is_unchanged():
     asked = _period((2010, 1, 1), (2020, 12, 31, 23, 59, 59))
     tr = _clamped(asked, _ms(2010, 1, 1), _ms(2020, 12, 1))
@@ -120,7 +137,7 @@ def legend_of(monkeypatch):
     monkeypatch.setattr(ba, "_class_index", lambda img, edges: MagicMock())
     monkeypatch.setattr("ee.Image", MagicMock())
     monkeypatch.setattr("ee.ImageCollection", MagicMock())
-    monkeypatch.setattr(ba, "_thumbnail_layer", lambda vis, aoi, opacity, legend: legend)
+    monkeypatch.setattr(ba, "_thumbnail_layer", lambda vis, aoi, opacity, legend, classes=None: legend)
     aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
     asked = _period((2000, 1, 1), (2026, 12, 31))
 
@@ -155,27 +172,111 @@ def test_rgba_reads_an_alpha_byte():
     assert _rgba("#D9D9D966") == "rgba(217, 217, 217, 0.4)"
 
 
-def test_short_period_drops_classes_it_cannot_reach(legend_of):
-    six_years = _period((2010, 1, 1), (2015, 12, 31, 23, 59, 59))
-    since = legend_of(
-        "create_time_since_fire_layer",
-        time_range=six_years,
-        palette=FirePalette(preset="Spectral"),
-        unburned_color="#9E9E9E",
-    )
-    assert [v.label for v in since.values] == ["< 1", "1–2", "2–5", "5–10", "No fire since Jan 2010"]
-    burned = legend_of("create_fire_frequency_layer", time_range=six_years, palette=FirePalette(preset="YlOrRd"))
-    assert [v.label for v in burned.values] == ["1", "2–3", "4–6"]
+def _png(pixels):
+    """A small RGBA PNG from rows of (r, g, b, a)."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(np.array(pixels, dtype="uint8"), "RGBA").save(out, format="PNG")
+    return out.getvalue()
 
 
-def test_dropped_classes_keep_their_colours(legend_of):
-    full = legend_of("create_time_since_fire_layer", palette=FirePalette(preset="Spectral"))
-    short = legend_of(
-        "create_time_since_fire_layer",
-        time_range=_period((2010, 1, 1), (2015, 12, 31)),
-        palette=FirePalette(preset="Spectral"),
+def _rgb(color):
+    import re
+
+    return tuple(int(float(v)) for v in re.findall(r"[\d.]+", color)[:3])
+
+
+@pytest.fixture
+def drawn_layer(monkeypatch):
+    """Run a fire layer task with Earth Engine mocked and its picture given; returns the layer."""
+    from unittest.mock import MagicMock
+
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    monkeypatch.setattr(ba, "data_period", lambda image, tr: tr)
+    monkeypatch.setattr(ba, "years_burned_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "years_since_fire_image", lambda image, time_range: MagicMock())
+    monkeypatch.setattr(ba, "_class_index", lambda img, edges: MagicMock())
+    for name in ("ee.Image", "ee.ImageCollection", "ee.Geometry"):
+        monkeypatch.setattr(name, MagicMock())
+    aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
+
+    def run(task, png, **kwargs):
+        monkeypatch.setattr("requests.get", lambda url, timeout: MagicMock(content=png))
+        return getattr(ba, task)(
+            client=None, aoi=aoi, image="X", time_range=_period((2000, 11, 1), (2026, 10, 31)), **kwargs
+        )
+
+    return run
+
+
+def test_legend_lists_only_the_classes_drawn(drawn_layer):
+    colors = palette_colors(FirePalette(preset="YlOrRd"), 7)
+    one, seven = (_rgb(_rgba(colors[k])) for k in (0, 3))
+    png = _png([[(*one, 255), (*seven, 128)], [(0, 0, 0, 0), (*one, 40)]])  # classes 1 and 7–10, edges faded
+    layer = drawn_layer("create_fire_frequency_layer", png, palette=FirePalette(preset="YlOrRd"))
+    assert [v.label for v in layer.legend.values] == ["1", "7–10"]
+    assert [v.color for v in layer.legend.values] == [_rgba(colors[0]), _rgba(colors[3])]
+
+
+def test_grey_is_listed_only_if_drawn(drawn_layer):
+    colors = palette_colors(FirePalette(preset="Spectral"), 7)
+    old = _rgb(_rgba(colors[6]))
+    kwargs = {"palette": FirePalette(preset="Spectral"), "unburned_color": "#9E9E9E66"}
+    with_grey = drawn_layer("create_time_since_fire_layer", _png([[(*old, 255), (158, 158, 158, 102)]]), **kwargs)
+    assert [v.label for v in with_grey.legend.values] == ["20+", "No fire since Nov 2000"]
+    no_grey = drawn_layer("create_time_since_fire_layer", _png([[(*old, 255), (0, 0, 0, 0)]]), **kwargs)
+    assert [v.label for v in no_grey.legend.values] == ["20+"]
+
+
+def test_nothing_drawn_lists_no_classes(drawn_layer):
+    layer = drawn_layer("create_fire_frequency_layer", _png([[(0, 0, 0, 0)]]), palette=FirePalette(preset="YlOrRd"))
+    assert layer.legend.values == [] and layer.legend.title.startswith("Number of years with fire")
+
+
+def test_picture_carries_every_class_colour_and_keeps_its_pixels(drawn_layer):
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    colors = palette_colors(FirePalette(preset="Spectral"), 7)
+    png = _png([[(*_rgb(_rgba(colors[2])), 255), (0, 0, 0, 0)]])
+    layer = drawn_layer(
+        "create_time_since_fire_layer", png, palette=FirePalette(preset="Spectral"), unburned_color="#9E9E9E66"
     )
-    assert short.values == full.values[: len(short.values)]
+    out = base64.b64decode(layer.image.split(",", 1)[1])
+    same = np.array_equal(np.array(Image.open(io.BytesIO(out))), np.array(Image.open(io.BytesIO(png))))
+    assert same  # the map draws exactly the same picture
+    assert ba._fire_classes(out) == {
+        "labels": YEARS_SINCE_CLASSES[1],
+        "colors": [_rgba(c) for c in colors],
+        "unburned": {"label": "No fire since Nov 2000", "color": "rgba(158, 158, 158, 0.4)"},
+    }
+
+
+def test_note_is_read_from_a_full_size_picture():
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from ecoscope.platform.tasks.analysis import _burned_area as ba
+
+    noise = np.random.default_rng(0).integers(0, 255, (1024, 1024, 4), dtype=np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(noise).save(buf, "PNG")  # several data chunks, like Earth Engine's pictures
+    assert ba._fire_classes(ba._with_fire_classes(buf.getvalue(), _CLASSES)) == _CLASSES
 
 
 def test_geotiff_marks_outside_as_nan_and_keeps_no_fire(monkeypatch, tmp_path):
@@ -318,6 +419,26 @@ def test_geotiff_holds_real_values(client, mara, tmp_path, metric):
 
 # The time slider: `_slider_data` (Earth Engine) is mocked; these check what the task does with it.
 
+_CLASSES = {"labels": ["1"], "colors": ["rgba(16, 38, 247, 1)"], "unburned": None}
+
+
+def _map(png: bytes) -> str:
+    """A map page whose fire layer has this picture."""
+    import base64
+
+    image = "data:image/png;base64," + base64.b64encode(png).decode()
+    return (
+        "<html><head></head><body><div id='deck-container'></div>"
+        f'<script>draw({{"layers": [{{"@@type": "BitmapLayer", "image": "{image}"}}]}})</script></body></html>'
+    )
+
+
+def _noted_map(classes=_CLASSES):
+    from ecoscope.platform.tasks.analysis._burned_area import _with_fire_classes
+
+    return _map(_with_fire_classes(_png([[(16, 38, 247, 255)]]), classes))
+
+
 _MAP = "<html><head></head><body><div id='deck-container'></div><script>draw()</script></body></html>"
 
 
@@ -339,7 +460,8 @@ def slider(monkeypatch):
     monkeypatch.setattr(ba, "_slider_data", fake_data)
     aoi = gpd.GeoDataFrame({"name": ["a"]}, geometry=[box(35, -2, 35.1, -1.9)], crs="EPSG:4326")
 
-    def run(map_html=_MAP, aoi=aoi, time_range=_period((2000, 11, 1), (2016, 7, 31)), metric="years_burned"):
+    def run(map_html=None, aoi=aoi, time_range=_period((2000, 11, 1), (2016, 7, 31)), metric="years_burned"):
+        map_html = map_html or _noted_map()
         return ba.add_fire_time_slider(
             client=None, map_html=map_html, aoi=aoi, image="X", time_range=time_range, metric=metric
         )
@@ -355,8 +477,23 @@ def test_slider_is_added_once_before_body_end(slider):
     assert out.index("const D = ") < out.rindex("</body>")
     start = out.index("<script>const D = ")
     end = out.rindex("</body>")
-    assert out[:start] + out[end:] == _MAP  # nothing else on the page changes
+    assert out[:start] + out[end:] == _noted_map()  # nothing else on the page changes
     assert '"metric": "years_burned"' in out
+
+
+def test_slider_gets_every_class_colour_from_the_map(slider):
+    import json
+    import re
+
+    classes = {"labels": ["< 1", "1–2"], "colors": ["rgba(1, 2, 3, 1)", "rgba(4, 5, 6, 1)"], "unburned": None}
+    out = slider(map_html=_noted_map(classes), metric="years_since_fire")
+    assert json.loads(re.search(r"const D = (\{.*?\});</script>", out).group(1))["classes"] == classes
+
+
+def test_slider_needs_the_fire_layer_picture(slider):
+    with pytest.raises(ValueError, match="fire layer"):
+        slider(map_html=_MAP)
+    assert "const D = " in slider(map_html=_MAP, metric="burned_by_month")  # one colour, read from its legend
 
 
 def test_slider_script_is_packaged():
@@ -405,19 +542,19 @@ def test_slider_data_matches_the_period(client, mara, metric, task, kwargs):
     from ecoscope.platform.tasks.analysis import _burned_area as ba
 
     period = _period((2015, 1, 1), (2020, 12, 31, 23, 59, 59))
-    page = ba.add_fire_time_slider(
-        client=client, map_html=_MAP, aoi=mara, image=_MODIS, time_range=period, metric=metric
-    )
-    d = json.loads(re.search(r"const D = (\{.*?\});</script>", page).group(1))
     layer = getattr(ba, task)(
         client=client, aoi=mara, image=_MODIS, time_range=period, palette=FirePalette(preset="YlOrRd"), **kwargs
     )
     png = base64.b64decode(layer.image.split(",", 1)[1])
+    page = ba.add_fire_time_slider(
+        client=client, map_html=_map(png), aoi=mara, image=_MODIS, time_range=period, metric=metric
+    )
+    d = json.loads(re.search(r"const D = (\{.*?\});</script>", page).group(1))
+    assert d["classes"] == ba._fire_classes(png)
+    assert {v.label for v in layer.legend.values} <= set(d["classes"]["labels"] + [d["unburned"]])
     assert (d["W"], d["H"]) == struct.unpack(">II", png[16:24])  # same picture grid as the map
     assert d["months"][0] == "2015-01" and d["months"][-1] == "2020-12" and len(d["months"]) == len(d["km2"]) == 72
-    assert d["since_label"] == "Jan 2015" and d["edges"] == (
-        ba._BURNED_EDGES if metric == "years_burned" else ba._SINCE_EDGES
-    )
+    assert d["tz_ms"] == 0 and d["edges"] == (ba._BURNED_EDGES if metric == "years_burned" else ba._SINCE_EDGES)
     pictures = d["bands"] if metric == "years_burned" else d["days"]
     assert len(pictures) == (6 if metric == "years_burned" else 72)
     # the slider finds the fire legend by its title, from Python

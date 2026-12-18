@@ -145,9 +145,11 @@ def data_period(image: str, time_range: TimeRange) -> TimeRange:
         return d.astimezone(tz) if tz else d.replace(tzinfo=None)
 
     # images are monthly: the data reaches the last instant of the newest image's month
-    # (MCD64A1's system:time_end is that month's last day at 00:00, a day short)
-    start = to_dt(newest)
-    month_end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(milliseconds=1)
+    # (MCD64A1's system:time_end is that month's last day at 00:00, a day short). Months are UTC months,
+    # so the end is that month's last instant on the user's clock, and the legend names the right month.
+    start = datetime.fromtimestamp(newest / 1000, timezone.utc)
+    next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1, tzinfo=tz)
+    month_end = next_month - timedelta(milliseconds=1)
     return time_range.model_copy(
         update={"since": max(time_range.since, to_dt(first)), "until": min(time_range.until, month_end)}
     )
@@ -182,11 +184,46 @@ def years_since_fire_image(image: str, time_range: TimeRange):
     return ee.Image.constant(_ms(time_range.until)).subtract(last_burn).divide(365.25 * _DAY_MS)
 
 
-def _legend_values(labels: list[str], colors: list[str], edges: Sequence[float], longest: float) -> list[LegendValue]:
-    """Legend entries for the classes a period can reach: a class whose lower edge is past `longest`
-    (the most years the period allows) can't occur, so a short period doesn't list empty classes.
-    Colours stay with their class, so maps of different periods still compare."""
-    return [LegendValue(label=lb, color=_rgba(c)) for lb, c, e in zip(labels, colors, edges) if e <= longest]
+_CLASSES_KEY = b"ecoscope:fire-classes"  # PNG text note: every class's label and colour, for the time slider
+
+
+def _with_fire_classes(png: bytes, classes: dict) -> bytes:
+    """The picture with a text note holding every class (the legend lists only those drawn; the slider
+    needs them all, as earlier months can show classes the last one doesn't). Pixels are untouched."""
+    import json
+    import struct
+    import zlib
+
+    data = _CLASSES_KEY + b"\0" + json.dumps(classes).encode()
+    note = struct.pack(">I", len(data)) + b"tEXt" + data + struct.pack(">I", zlib.crc32(b"tEXt" + data))
+    at = 8  # after the signature; walk the chunks to the first picture data, where readers look for notes
+    while png[at + 4 : at + 8] != b"IDAT":
+        at += 12 + struct.unpack(">I", png[at : at + 4])[0]
+    return png[:at] + note + png[at:]
+
+
+def _fire_classes(png: bytes) -> dict | None:
+    """The note `_with_fire_classes` wrote, or None."""
+    import io
+    import json
+
+    from PIL import Image
+
+    note = Image.open(io.BytesIO(png)).info.get(_CLASSES_KEY.decode())  # PNG text notes land in .info
+    return json.loads(note) if note else None
+
+
+def _drawn(png: bytes, values: list[LegendValue]) -> list[LegendValue]:
+    """The legend entries whose colour the picture uses: the legend lists only what is on the map."""
+    import io
+    import re
+
+    import numpy as np
+    from PIL import Image
+
+    px = np.array(Image.open(io.BytesIO(png)).convert("RGBA"))
+    used = {tuple(c) for c in np.unique(px[px[..., 3] > 0][:, :3], axis=0).tolist()}
+    return [v for v in values if tuple(int(float(n)) for n in re.findall(r"[\d.]+", v.color)[:3]) in used]
 
 
 def _class_index(img, edges: Sequence[float]):
@@ -212,7 +249,11 @@ def _ee_geometry(aoi: AnyGeoDataFrame):
     return ee.Geometry(aoi.union_all().__geo_interface__)  # type: ignore[operator]  # typed as a DataFrame
 
 
-def _thumbnail_layer(vis, aoi: AnyGeoDataFrame, opacity: float, legend: LegendSegment) -> BitmapLayerDefinition:
+def _thumbnail_layer(
+    vis, aoi: AnyGeoDataFrame, opacity: float, legend: LegendSegment, classes: dict | None = None
+) -> BitmapLayerDefinition:
+    """The picture as a map layer. With `classes`, the legend keeps only the entries drawn and the picture
+    carries every class for the slider."""
     import base64
 
     import ee
@@ -223,8 +264,12 @@ def _thumbnail_layer(vis, aoi: AnyGeoDataFrame, opacity: float, legend: LegendSe
     url = vis.clip(geom).getThumbURL({"region": geom, "dimensions": 1024, "format": "png", "crs": "EPSG:3857"})
     response = requests.get(url, timeout=300)
     response.raise_for_status()
+    png = response.content
+    if classes is not None:
+        legend = LegendSegment(title=legend.title, values=_drawn(png, legend.values))
+        png = _with_fire_classes(png, classes)
     return BitmapLayerDefinition(
-        image="data:image/png;base64," + base64.b64encode(response.content).decode(),
+        image="data:image/png;base64," + base64.b64encode(png).decode(),
         bounds=list(aoi.total_bounds),
         opacity=opacity,
         legend=legend,
@@ -252,12 +297,10 @@ def create_fire_frequency_layer(
     vis = (
         _class_index(years, edges).updateMask(years.gte(edges[0])).visualize(min=0, max=len(labels) - 1, palette=colors)
     )
-    legend = LegendSegment(
-        title=_title("years_burned", time_range.since, time_range.until),
-        # longest: calendar years the period touches
-        values=_legend_values(labels, colors, edges, time_range.until.year - time_range.since.year + 1),
-    )
-    return _thumbnail_layer(vis, aoi, opacity, legend)
+    values = [LegendValue(label=lb, color=_rgba(c)) for lb, c in zip(labels, colors)]
+    legend = LegendSegment(title=_title("years_burned", time_range.since, time_range.until), values=values)
+    classes = {"labels": labels, "colors": [v.color for v in values], "unburned": None}
+    return _thumbnail_layer(vis, aoi, opacity, legend, classes)
 
 
 @register(tags=["io"])
@@ -294,16 +337,19 @@ def create_time_since_fire_layer(
     colors = palette_colors(palette, len(labels))
     years = years_since_fire_image(image, time_range)
     idx = _class_index(years, edges)
-    values = _legend_values(labels, colors, edges, (time_range.until - time_range.since).days / 365.25)
+    values = [LegendValue(label=lb, color=_rgba(c)) for lb, c in zip(labels, colors)]
+    classes: dict = {"labels": labels, "colors": [v.color for v in values], "unburned": None}
     vis = idx.visualize(min=0, max=len(labels) - 1, palette=colors)
     if unburned_color != "none":
         # never burned in the record: its own layer under the fire classes, with its own opacity
         never = idx.unmask(-1).eq(-1).selfMask()
         under = never.visualize(palette=[unburned_color[:7]], opacity=_alpha(unburned_color))
         vis = ee.ImageCollection([under, vis]).mosaic()
-        values.append(LegendValue(label=_unburned_label(time_range.since), color=_rgba(unburned_color)))
+        grey = LegendValue(label=_unburned_label(time_range.since), color=_rgba(unburned_color))
+        values.append(grey)
+        classes["unburned"] = {"label": grey.label, "color": grey.color}
     legend = LegendSegment(title=_title("years_since_fire", time_range.since, time_range.until), values=values)
-    return _thumbnail_layer(vis, aoi, opacity, legend)
+    return _thumbnail_layer(vis, aoi, opacity, legend, classes)
 
 
 @register(tags=["io"])
@@ -485,9 +531,9 @@ def _slider_data(image: str, time_range: TimeRange, aoi: AnyGeoDataFrame, metric
         + [_title(metric, time_range.since, time_range.until)],
         "unburned": _unburned_label(time_range.since) if metric == "years_since_fire" else None,
         "labels": [_burned_label(k) for k in km2s] if metric == "burned_by_month" else None,
-        "since_ms": _ms(time_range.since),
-        "since_label": f"{time_range.since:%b %Y}",  # as the workflow's legend writes it
         "until_ms": _ms(time_range.until),
+        # shortcut: one offset for every month, so a daylight-saving zone can be an hour off in half the months
+        "tz_ms": int(offset.total_seconds() * 1000) if (offset := time_range.until.utcoffset()) else 0,
     }
 
     if metric == "years_burned":
@@ -551,5 +597,17 @@ def add_fire_time_slider(
 ) -> Annotated[str, Field()]:
     """Add a time slider to a fire map: move the end of the period month by month and the map, its legend
     and the area burned that month follow, exactly as the workflow would draw them for that period."""
+    import base64
+    import re
+
+    classes = None
+    if metric != "burned_by_month":  # its one colour is read from its legend
+        found = re.search(r'"@@type":\s*"BitmapLayer"[\s\S]*?"image":\s*"data:image/png;base64,([^"]+)"', map_html)
+        classes = _fire_classes(base64.b64decode(found.group(1))) if found else None
+        if classes is None:
+            raise ValueError(
+                "the map has no fire layer from create_fire_frequency_layer / create_time_since_fire_layer"
+            )
     aoi = ensure_wgs84(aoi)
-    return _embed_slider(map_html, _slider_data(image, data_period(image, time_range), aoi, metric))
+    data = _slider_data(image, data_period(image, time_range), aoi, metric)
+    return _embed_slider(map_html, {**data, "classes": classes})
