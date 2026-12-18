@@ -1,10 +1,11 @@
-from datetime import datetime, timedelta, timezone
-from typing import Annotated
+import re
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from pydantic.json_schema import SkipJsonSchema
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema, WithJsonSchema
 from pydantic_core import TzInfo
-from wt_registry import register
+from wt_registry import ValidatePartial, register
 
 from ecoscope.platform.annotations import AdvancedField, CacheableModel
 
@@ -74,6 +75,54 @@ class BaselineTimeRange(BaseModel):
     current_end: Annotated[datetime, Field(description="End of current analysis period")]
 
 
+class DynamicTimeRangeOption(BaseModel, extra="forbid"):
+    type: Literal["yesterday", "last_week", "last_month"]
+
+
+class CustomTimeRangeOption(BaseModel, extra="forbid"):
+    type: Literal["custom"]
+    since: date
+    until: date
+
+    @field_validator("since", "until", mode="before")
+    @classmethod
+    def validate_calendar_date(cls, value: object) -> object:
+        # Pydantic also accepts Unix timestamps and midnight datetimes as dates.
+        if type(value) is date or (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+            return value
+        raise ValueError("Expected a calendar date in YYYY-MM-DD format")
+
+    @model_validator(mode="after")
+    def validate_order(self) -> "CustomTimeRangeOption":
+        if self.since > self.until:
+            raise ValueError("since must be on or before until")
+        return self
+
+
+TimeRangeOption = Annotated[DynamicTimeRangeOption | CustomTimeRangeOption, Field(discriminator="type")]
+
+
+class TimeRangeOptions(BaseModel, extra="forbid"):
+    """Template choices. Omit alternatives to allow all, or supply [] to offer only the default."""
+
+    default: TimeRangeOption
+    alternatives: list[TimeRangeOption] | SkipJsonSchema[None] = None
+
+    @model_validator(mode="after")
+    def validate_choices(self) -> "TimeRangeOptions":
+        if self.alternatives is None:
+            if "alternatives" in self.model_fields_set:
+                raise ValueError("Omit alternatives or supply a list")
+            return self
+
+        seen = {self.default.type}
+        for option in self.alternatives:
+            if option.type in seen:
+                raise ValueError(f"Duplicate time range choice: {option.type}")
+            seen.add(option.type)
+        return self
+
+
 @register(description="Choose the period of time to analyze.")
 def set_time_range(
     since: Annotated[datetime, Field(description="The start time")],
@@ -89,6 +138,14 @@ def set_time_range(
             description="The time format",
         ),
     ] = DEFAULT_TIME_FORMAT,
+    # The registry drops the bound option. Suppress its unused definitions too so
+    # recompiling a template without options leaves its public schema unchanged.
+    time_range_options: Annotated[
+        TimeRangeOptions | None,
+        WithJsonSchema({}),
+        Field(exclude=True),
+        ValidatePartial(),
+    ] = None,
 ) -> Annotated[TimeRange, Field(description="Time range filter")]:
     if timezone is None:
         # Assume UTC if no timezone is provided

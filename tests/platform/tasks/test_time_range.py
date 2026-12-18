@@ -1,14 +1,23 @@
 from datetime import datetime, timedelta, timezone
+from typing import get_args, get_type_hints
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
+from wt_registry import ValidatePartial
+from wt_registry.jsonschema import jsonschema_from_task_func
+from wt_task import task
 
-from ecoscope.platform.tasks.filter._filter import (
-    DEFAULT_TIME_FORMAT,
+from ecoscope.platform.tasks.filter import (
     UTC_TIMEZONEINFO,
+    CustomTimeRangeOption,
+    DynamicTimeRangeOption,
     TimeRange,
+    TimeRangeOption,
+    TimeRangeOptions,
     TimezoneInfo,
     set_time_range,
 )
+from ecoscope.platform.tasks.filter._filter import DEFAULT_TIME_FORMAT
 
 
 def test_time_zone_info_model_validation():
@@ -113,3 +122,74 @@ def test_set_time_range_naive_is_coerced():
     assert time_range.since == expected_since
     assert time_range.until == expected_until
     assert time_range.timezone == timezone
+
+
+_CUSTOM = {"type": "custom", "since": "2001-01-01", "until": "2026-12-31"}
+
+
+def test_time_range_alternatives_schema_is_optional_but_not_nullable():
+    schema = TimeRangeOptions.model_json_schema()
+    assert "alternatives" not in schema["required"]
+    assert schema["properties"]["alternatives"]["type"] == "array"
+
+
+def test_public_time_range_option_types():
+    adapter = TypeAdapter(TimeRangeOption)
+    assert isinstance(adapter.validate_python(_CUSTOM), CustomTimeRangeOption)
+    assert isinstance(adapter.validate_python({"type": "yesterday"}), DynamicTimeRangeOption)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"default": {"type": "yesterday"}},
+        {"default": _CUSTOM, "alternatives": []},
+        {"default": {"type": "last_week"}, "alternatives": [{"type": "last_month"}, _CUSTOM]},
+    ],
+)
+def test_time_range_choices_round_trip(options):
+    parsed = TimeRangeOptions.model_validate(options)
+    assert parsed.model_dump(mode="json", exclude_none=True) == options
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"default": {"type": "unknown"}},
+        {"default": {"type": "yesterday", "since": "2020-01-01"}},
+        {"default": {"type": "custom", "since": "2020-01-01"}},
+        {"default": {**_CUSTOM, "since": "2021-02-29"}},
+        {"default": {**_CUSTOM, "since": "2021-01-01T00:00:00Z"}},
+        {"default": {**_CUSTOM, "since": 0}},
+        {"default": {**_CUSTOM, "until": "1999-12-31"}},
+        {"default": _CUSTOM, "alternative": []},
+        {"default": _CUSTOM, "alternatives": None},
+        {"default": _CUSTOM, "alternatives": [{**_CUSTOM, "since": "2020-01-01"}]},
+        {"default": _CUSTOM, "alternatives": [{"type": "last_week"}, {"type": "last_week"}]},
+    ],
+)
+def test_invalid_time_range_choices(options):
+    with pytest.raises(ValidationError):
+        TimeRangeOptions.model_validate(options)
+
+
+def test_time_range_options_opt_in_to_partial_validation():
+    annotations = get_type_hints(set_time_range, include_extras=True)
+    assert ValidatePartial() in get_args(annotations["time_range_options"])
+
+
+def test_template_choices_are_hidden_and_preserve_user_dates():
+    schema = jsonschema_from_task_func(set_time_range)
+    assert set(schema["properties"]) == {"since", "until", "timezone", "time_format"}
+    assert set(schema["required"]) == {"since", "until"}
+    assert set(schema["$defs"]) == {"TimezoneInfo"}
+
+    since = datetime(2004, 1, 1)
+    until = datetime(2012, 12, 31)
+    configured = (
+        task(set_time_range)
+        .validate()
+        .partial(time_range_options={"default": _CUSTOM, "alternatives": []}, time_format="%Y")
+    )
+    assert configured.call(since=since, until=until) == set_time_range(since, until, time_format="%Y")
