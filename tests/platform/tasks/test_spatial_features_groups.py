@@ -49,6 +49,42 @@ def test_get_spatial_features_groups_concatenates_every_group(
     RegionsGDFSchema.validate(gdf)
 
 
+def test_get_spatial_features_groups_names_each_rows_group_in_plain_columns(
+    spatial_features_group_payloads,
+):
+    api = MagicMock()
+    api.get_spatial_features_groups.return_value = spatial_features_group_payloads
+    gdf = get_spatial_features_groups(client=EarthRangerBackends(api=api, warehouse=None))
+    assert gdf["group_name"].tolist() == ["Blocks", "Blocks", "Sectors", "Sectors"]
+    assert gdf["group_id"].tolist() == [m["id"] for m in gdf["metadata"]]
+    assert gdf.groupby("group_name").size().to_dict() == {"Blocks": 2, "Sectors": 2}
+
+
+def test_get_spatial_features_groups_leaves_out_earthrangers_unused_columns(
+    spatial_features_group_payloads,
+):
+    api = MagicMock()
+    api.get_spatial_features_groups.return_value = spatial_features_group_payloads
+    assert "feature_geometry_webmercator" in spatial_features_group_payloads[0]["features"]
+    gdf = get_spatial_features_groups(client=EarthRangerBackends(api=api, warehouse=None))
+    assert not {"feature_geometry_webmercator", "spatialfile", "arcgis_item"} & set(gdf.columns)
+
+
+def test_get_spatial_features_groups_logs_a_group_that_could_not_be_read(caplog):
+    import warnings
+
+    api = MagicMock()
+
+    def groups():
+        warnings.warn("Skipping spatial feature group 'Broken' (g-1): no CRS")
+        return []
+
+    api.get_spatial_features_groups.side_effect = groups
+    with caplog.at_level("WARNING"):
+        get_spatial_features_groups(client=EarthRangerBackends(api=api, warehouse=None))
+    assert "Skipping spatial feature group 'Broken'" in caplog.text
+
+
 def test_get_spatial_features_groups_site_without_groups():
     api = MagicMock()
     api.get_spatial_features_groups.return_value = []
@@ -60,6 +96,7 @@ def test_get_spatial_features_groups_example_return_selects_by_name():
     gdf = gpd.read_parquet(FIXTURE_DIR / "get-spatial-features-groups.example-return.parquet")
     RegionsGDFSchema.validate(gdf)
     assert len(gdf) == 4
+    assert gdf["group_name"].tolist() == [m["display_name"] for m in gdf["metadata"]]
     for name in ("Blocks", "Sectors"):
         selected = gdf[gdf.metadata.apply(lambda m: m["display_name"]) == name]
         assert len(selected) == 2

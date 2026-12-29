@@ -274,6 +274,8 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("short_name", "text"),
         _builtin("feature_type", "category"),
         _builtin("metadata", "other"),
+        _builtin("group_id", "id"),
+        _builtin("group_name", "category", label="Group"),
         _builtin("geometry", "geometry", geometry_type="polygon"),
     ],
 }

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, cast
@@ -1435,13 +1436,31 @@ def get_spatial_features_group(
     return cast(RegionsGDF, regions_gdf)
 
 
+# The geometry again as Web Mercator text, and references no table reads.
+_SPATIAL_FEATURE_UNUSED_COLUMNS = ["feature_geometry_webmercator", "spatialfile", "arcgis_item"]
+
+
 @register(tags=["io"])
 def get_spatial_features_groups(client: EarthRangerSource) -> RegionsGDF | EmptyDataFrame:
+    """Every spatial feature group on the site, one row per feature.
+
+    Each row names its group twice: in `group_id` and `group_name`, plain columns a table
+    can be filtered and grouped by, and in `metadata`, as `get_spatial_features_group`
+    gives it. EarthRanger's copies of the geometry and its unused file references are
+    left out. A group that could not be read is logged and left out.
+    """
     client = as_backends(client)
     regions: list[pd.DataFrame] = []
-    for group in client.api.get_spatial_features_groups():
+    with warnings.catch_warnings(record=True) as skipped:
+        warnings.simplefilter("always")
+        groups = client.api.get_spatial_features_groups()
+    for warning in skipped:
+        logger.warning("%s", warning.message)
+    for group in groups:
         sfg = SpatialFeaturesGroup(**group)  # type: ignore[arg-type]
-        regions_gdf = sfg.features
+        regions_gdf = sfg.features.drop(columns=_SPATIAL_FEATURE_UNUSED_COLUMNS, errors="ignore")  # type: ignore[union-attr]
+        regions_gdf["group_id"] = sfg.id
+        regions_gdf["group_name"] = sfg.name
         regions_gdf["metadata"] = [{"id": sfg.id, "display_name": sfg.name}] * len(regions_gdf)  # type: ignore[assignment]
         regions.append(regions_gdf)  # type: ignore[arg-type]
     if not regions:

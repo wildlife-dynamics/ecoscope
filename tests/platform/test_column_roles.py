@@ -147,6 +147,8 @@ def test_builtin_roles_and_units():
     assert (legs["patrol_subject"].kind, legs["patrol_subject"].role) == ("category", None)
     assert (legs["leg_member_days"].role, legs["leg_member_days"].unit) == ("duration", "d")
     assert _by_name("spatial_feature_groups")["metadata"].kind == "other"
+    assert _by_name("spatial_feature_groups")["group_name"].kind == "category"
+    assert _by_name("spatial_feature_groups")["group_id"].kind == "id"
     assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)
 
 

@@ -30,6 +30,12 @@ def test_select_returns_only_the_named_group(all_groups_gdf):
     RegionsGDFSchema.validate(out)
 
 
+def test_select_reads_a_table_written_before_the_group_columns(all_groups_gdf):
+    old = all_groups_gdf.drop(columns=["group_id", "group_name"])
+    out = select_spatial_features_group(groups=old, spatial_features_group_name="Sectors")
+    assert len(out) == 2 and {m["display_name"] for m in out["metadata"]} == {"Sectors"}
+
+
 def test_select_unknown_name_raises_with_available_names(all_groups_gdf):
     with pytest.raises(ValueError, match=r"'Zones' not found.*available: Blocks, Sectors"):
         select_spatial_features_group(groups=all_groups_gdf, spatial_features_group_name="Zones")
