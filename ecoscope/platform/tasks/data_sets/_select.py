@@ -25,7 +25,10 @@ def select_spatial_features_group(
     if not spatial_features_group_name:
         return cast(EmptyDataFrame, groups.iloc[0:0])
     if groups.empty:
-        raise ValueError("Spatial groupers need spatial feature groups; the bound data set has none.")
+        raise ValueError(
+            "Grouping by region needs spatial feature groups: connect a spatial feature groups "
+            "data set that has groups to this output."
+        )
     # A table written before the groups had a column of their own names them in `metadata` only.
     if "group_name" in groups.columns:
         names = groups["group_name"]

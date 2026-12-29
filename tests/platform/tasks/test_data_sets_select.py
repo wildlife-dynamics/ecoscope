@@ -42,7 +42,7 @@ def test_select_unknown_name_raises_with_available_names(all_groups_gdf):
 
 
 def test_select_on_unbound_groups_explains_the_binding(all_groups_gdf):
-    with pytest.raises(ValueError, match="the bound data set has none"):
+    with pytest.raises(ValueError, match="connect a spatial feature groups data set"):
         select_spatial_features_group(groups=all_groups_gdf.iloc[0:0], spatial_features_group_name="Sectors")
 
 
@@ -62,3 +62,16 @@ def test_select_works_on_a_data_set_round_trip(tmp_path, all_groups_gdf):
     out = select_spatial_features_group(groups=groups, spatial_features_group_name="Sectors")
     assert len(out) == 2
     RegionsGDFSchema.validate(out)
+
+
+def test_an_unchosen_feature_groups_table_reads_as_no_rows_and_selects_no_group():
+    groups = read_spatial_feature_groups_table(data_set_roots="{}", source=SpatialFeatureGroupsTable())
+    assert groups.empty and len(groups.columns) == 0
+    assert len(select_spatial_features_group(groups=groups, spatial_features_group_name="")) == 0
+    with pytest.raises(ValueError, match="connect a spatial feature groups data set"):
+        select_spatial_features_group(groups=groups, spatial_features_group_name="Sectors")
+
+
+def test_a_half_chosen_feature_groups_table_is_still_an_error():
+    with pytest.raises(Exception, match="spatial_feature_groups: no table chosen"):
+        read_spatial_feature_groups_table(data_set_roots="{}", source=SpatialFeatureGroupsTable(data_set="spatial"))
