@@ -84,10 +84,9 @@ def infer_column(name: str, series: pd.Series) -> ColumnDescription:
     options: list[ColumnOption] | None = None
     if _is_geometry(series):
         kind = "geometry"
-        # A column that mixes points, lines and polygons has no one type, so no slot asking for one takes it.
-        found = {_GEOMETRY_TYPES.get(t) for t in gpd.GeoSeries(series.dropna()).geom_type.unique()}
-        if len(found) == 1:
-            geometry_type = found.pop()
+        first = series.dropna().head(1)
+        if len(first):
+            geometry_type = _GEOMETRY_TYPES.get(first.iloc[0].geom_type)
     elif _is_time(series):
         kind = "time"
     elif _is_boolean(series):
