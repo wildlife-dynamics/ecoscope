@@ -3,9 +3,11 @@ from ._describe import (
     add_details_to_patrol_events,
     describe_columns,
     describe_event_details,
+    describe_patrol_details,
     get_type_options,
     set_event_display_names,
     unpack_event_details,
+    unpack_patrol_details,
 )
 from ._gather import gather_data_sets
 from ._read import (
@@ -73,6 +75,7 @@ __all__ = [
     "derive_data_set_tables",
     "describe_columns",
     "describe_event_details",
+    "describe_patrol_details",
     "gather_data_sets",
     "get_type_options",
     "processing_step_schemas",
@@ -97,4 +100,5 @@ __all__ = [
     "set_event_display_names",
     "slots_of",
     "unpack_event_details",
+    "unpack_patrol_details",
 ]
