@@ -9,6 +9,7 @@ from ecoscope.platform.column_roles import ColumnDescription
 from ecoscope.platform.connections import EarthRangerBackends
 from ecoscope.platform.tasks.data_sets import describe_columns, describe_patrol_details, unpack_patrol_details
 from ecoscope.platform.tasks.filter import TimezoneInfo
+from ecoscope.platform.tasks.transformation import add_leg_details_to_tracks
 from tests.platform.tasks.test_data_sets_describe import _assert_round_trips, _mock_return, _tags
 from tests.platform.tasks.test_io_patrol_segments_details import FORMS, LEG_FORM, TYPE_FORM, FakeER, _inline
 
@@ -116,18 +117,48 @@ def test_the_patrol_type_is_read_from_its_stored_value_once_display_names_are_se
     assert unpack_patrol_details(legs, columns=columns)["Terrain"].tolist() == ["Flat"]
 
 
-def test_tracks_unpack_with_dict_details_and_repeat_their_legs_answers():
-    tracks = pd.DataFrame(
+def test_details_as_dicts_unpack_like_json_strings_and_unreadable_ones_are_empty():
+    legs = pd.DataFrame(
         {
-            "patrol_segment_id": ["leg0", "leg0", "leg1"],
-            "patrol_type__value": ["foot", "foot", "foot"],
-            "patrol_type_details": [{"terrain": "hill"}, {"terrain": "hill"}, None],
-            "patrol_segment_details": ['{"station": "hq"}', '{"station": "hq"}', "not json"],
+            "patrol_segment_id": ["leg0", "leg1"],
+            "patrol_type__value": ["foot", "foot"],
+            "patrol_type_details": [{"terrain": "hill"}, None],
+            "patrol_segment_details": ['{"station": "hq"}', "not json"],
         }
     )
-    out = unpack_patrol_details(tracks, columns=describe_patrol_details(tracks, client=_client()))
-    assert out["Terrain"].tolist() == ["Hilly", "Hilly", None]
-    assert out["Station"].tolist() == ["HQ", "HQ", None]
+    out = unpack_patrol_details(legs, columns=describe_patrol_details(legs, client=_client()))
+    assert out["Terrain"].tolist() == ["Hilly", None]
+    assert out["Station"].tolist() == ["HQ", None]
+
+
+def test_tracks_take_the_detail_columns_of_their_leg():
+    legs = _legs([("foot", {"terrain": "hill", "km_start": 3, "odometer": 7}, {"station": "hq"})])
+    columns = describe_patrol_details(legs, client=_client())
+    legs = unpack_patrol_details(legs, columns=columns)
+    tracks = pd.DataFrame(
+        {"patrol_segment_id": ["leg0", "leg0", "gone"], "Boat": ["own", "own", "own"]}, index=[5, 6, 7]
+    )
+    out = add_leg_details_to_tracks(tracks, legs=legs, columns=columns)
+    assert out.index.tolist() == [5, 6, 7]
+    assert out["Terrain"].iloc[:2].tolist() == ["Hilly", "Hilly"]
+    assert out["Station"].iloc[:2].tolist() == ["HQ", "HQ"]
+    assert out["Km at start"].iloc[:2].tolist() == [3, 3]
+    assert out.loc[7, ["Terrain", "Station", "Km at start"]].isna().all()  # no leg for this segment
+    assert out["Boat"].tolist() == ["own"] * 3  # the tracks' own column is kept
+    assert "odometer" not in out.columns  # only described fields are copied
+    described = _by_name(describe_columns(out, table_type="patrol_tracks", declared=columns))
+    assert (described["Terrain"]["kind"], described["Terrain"]["source"]) == ("category", "earthranger")
+
+
+def test_tracks_without_a_leg_to_read_gain_nothing():
+    legs = _legs([("foot", {"terrain": "hill"}, {})])
+    columns = describe_patrol_details(legs, client=_client())
+    unpacked = unpack_patrol_details(legs, columns=columns)
+    no_segment = pd.DataFrame({"dist_meters": [1.0]})
+    assert add_leg_details_to_tracks(no_segment, legs=unpacked, columns=columns) is no_segment
+    tracks = pd.DataFrame({"patrol_segment_id": ["leg0"]})
+    assert add_leg_details_to_tracks(tracks, legs=unpacked.iloc[0:0], columns=columns) is tracks
+    assert add_leg_details_to_tracks(tracks, legs=unpacked, columns=[]) is tracks
 
 
 def test_a_field_titled_as_a_column_of_the_frame_is_numbered():
@@ -205,3 +236,4 @@ def test_wire_only_inputs_are_not_in_the_form_schema():
 
     assert set(jsonschema_from_task_func(describe_patrol_details)["properties"]) == {"client"}
     assert not set(jsonschema_from_task_func(unpack_patrol_details).get("properties", {}))
+    assert not set(jsonschema_from_task_func(add_leg_details_to_tracks).get("properties", {}))

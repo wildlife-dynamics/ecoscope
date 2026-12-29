@@ -1,4 +1,4 @@
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -38,6 +38,32 @@ def add_leg_names_to_tracks(
         values = df["patrol_segment_id"].map(lookup[col])
         df[col] = values.map(lambda v: v if isinstance(v, (list, tuple, np.ndarray)) or not pd.isna(v) else "None")
     return cast(AnyDataFrame, df)
+
+
+@register()
+def add_leg_details_to_tracks(
+    df: Annotated[AnyDataFrame, Field(description="Track frame carrying a `patrol_segment_id` column.", exclude=True)],
+    legs: Annotated[
+        AnyDataFrame,
+        Field(description="Leg frame with its patrol details unpacked by `unpack_patrol_details`.", exclude=True),
+    ],
+    columns: Annotated[list[dict[str, Any]], Field(exclude=True)],
+) -> Annotated[AnyDataFrame, Field(description="The track frame with its legs' patrol detail columns added.")]:
+    """Copy the patrol detail columns that `columns` describes (as `describe_patrol_details` gives
+    them) from the leg frame onto the track frame by `patrol_segment_id`, so the details are
+    unpacked once (on the legs) and both frames name them alike. Rows whose segment has no leg
+    are null; a frame with no `patrol_segment_id` column, and an empty leg frame, gain nothing.
+    A detail named as a column the tracks already have is not copied. Row count, order and index
+    are preserved.
+    """
+    if "patrol_segment_id" not in df.columns or legs.empty or "patrol_segment_id" not in legs.columns:
+        return df
+    lookup = legs.drop_duplicates("patrol_segment_id").set_index("patrol_segment_id")
+    names = [c["name"] for c in columns if c["name"] in lookup.columns and c["name"] not in df.columns]
+    if not names:
+        return df
+    copied = {name: df["patrol_segment_id"].map(lookup[name]) for name in names}
+    return cast(AnyDataFrame, pd.concat([df, pd.DataFrame(copied, index=df.index)], axis=1))
 
 
 @register()
