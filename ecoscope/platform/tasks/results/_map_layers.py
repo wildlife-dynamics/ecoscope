@@ -1,4 +1,4 @@
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
@@ -7,7 +7,6 @@ from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
 from ecoscope.platform.annotations import CacheableModel
-from ecoscope.platform.column_roles import _GEOMETRY_TYPES, GeometryType
 from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets._read import DataSetRoots, _resolve_table
 from ecoscope.platform.tasks.data_sets._sources import MapLayerTable
@@ -43,6 +42,17 @@ FILL_COLOR_COLUMN = "layer_fill_color"
 POLYGON_FILL_ALPHA = 0.4
 LAYERS_LEGEND_TITLE = "Layers"
 
+# What a layer is drawn as, by the shapely type of its table's geometries.
+GeometryType = Literal["point", "line", "polygon"]
+
+_GEOMETRY_TYPES: dict[str, GeometryType] = {
+    "Point": "point",
+    "MultiPoint": "point",
+    "LineString": "line",
+    "MultiLineString": "line",
+    "Polygon": "polygon",
+    "MultiPolygon": "polygon",
+}
 _LAYER_TYPES: dict[GeometryType, str] = {
     "point": "GeoArrowScatterplotLayer",
     "line": "GeoArrowPathLayer",

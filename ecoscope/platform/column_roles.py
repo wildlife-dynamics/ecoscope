@@ -23,17 +23,6 @@ Role = Literal[
 ]
 Unit = Literal["m", "km", "s", "d"]
 Source = Literal["earthranger", "builtin", "step", "inferred"]
-GeometryType = Literal["point", "line", "polygon"]
-
-_GEOMETRY_TYPES: dict[str, GeometryType] = {
-    "Point": "point",
-    "MultiPoint": "point",
-    "LineString": "line",
-    "MultiLineString": "line",
-    "Polygon": "polygon",
-    "MultiPolygon": "polygon",
-}
-
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
@@ -50,7 +39,6 @@ class ColumnDescription(BaseModel):
     label: str
     key: str | None = None
     options: list[ColumnOption] | None = None
-    geometry_type: GeometryType | None = None
     unit: Unit | None = None
     source: Source
 
@@ -80,13 +68,9 @@ def _is_boolean(series: pd.Series) -> bool:
 
 def infer_column(name: str, series: pd.Series) -> ColumnDescription:
     kind: Kind = "text"
-    geometry_type: GeometryType | None = None
     options: list[ColumnOption] | None = None
     if _is_geometry(series):
         kind = "geometry"
-        first = series.dropna().head(1)
-        if len(first):
-            geometry_type = _GEOMETRY_TYPES.get(first.iloc[0].geom_type)
     elif _is_time(series):
         kind = "time"
     elif _is_boolean(series):
@@ -108,7 +92,6 @@ def infer_column(name: str, series: pd.Series) -> ColumnDescription:
         kind=kind,
         label=default_label(name),
         options=options,
-        geometry_type=geometry_type,
         source="inferred",
     )
 
@@ -176,7 +159,6 @@ def _builtin(
     kind: Kind,
     role: Role | None = None,
     unit: Unit | None = None,
-    geometry_type: GeometryType | None = None,
     options: list[ColumnOption] | None = None,
     label: str | None = None,
 ) -> ColumnDescription:
@@ -186,7 +168,6 @@ def _builtin(
         role=role,
         label=label or default_label(name),
         options=options,
-        geometry_type=geometry_type,
         unit=unit,
         source="builtin",
     )
@@ -224,7 +205,7 @@ _EVENT_COLUMNS = [
     _builtin("time", "time", label="Event time"),
     _builtin("created_at", "time", label="Created at"),
     _builtin("updated_at", "time", label="Updated at"),
-    _builtin("geometry", "geometry", geometry_type="point"),
+    _builtin("geometry", "geometry"),
 ]
 
 BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
@@ -235,7 +216,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         *_SEGMENT_TIMES,
         _builtin("patrol_status", "category"),
         _builtin("subject_id", "id"),
-        _builtin("geometry", "geometry", geometry_type="line"),
+        _builtin("geometry", "geometry"),
         _builtin("dist_meters", "number", "distance", "m"),
         _builtin("timespan_seconds", "number", "duration", "s"),
         _builtin("speed_kmhr", "number"),
@@ -246,7 +227,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
     "subject_relocations": [
         *_SUBJECT_IDENTITY,
         _builtin("fixtime", "time", label="Fix time"),
-        _builtin("geometry", "geometry", geometry_type="point"),
+        _builtin("geometry", "geometry"),
     ],
     "subject_trajectories": [
         *_SUBJECT_IDENTITY,
@@ -256,7 +237,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("speed_kmhr", "number"),
         _builtin("heading", "number"),
         _builtin("nsd", "number", "nsd", label="NSD"),
-        _builtin("geometry", "geometry", geometry_type="line"),
+        _builtin("geometry", "geometry"),
     ],
     "patrol_events": [_PATROL_ID, *_PATROL_IDENTITY, *_EVENT_COLUMNS],
     "events": _EVENT_COLUMNS,
@@ -274,7 +255,7 @@ BUILTIN_COLUMNS: dict[str, list[ColumnDescription]] = {
         _builtin("short_name", "text"),
         _builtin("feature_type", "category"),
         _builtin("metadata", "other"),
-        _builtin("geometry", "geometry", geometry_type="polygon"),
+        _builtin("geometry", "geometry"),
     ],
 }
 

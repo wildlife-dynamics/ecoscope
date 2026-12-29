@@ -45,7 +45,7 @@ def root(tmp_path):
     manifest["tables"]["sightings"]["columns"] = [
         describe("species", "category"),
         describe("n", "number"),
-        describe("geometry", "geometry", geometry_type="point"),
+        describe("geometry", "geometry"),
     ]
     (data_set / MANIFEST_FILENAME).write_text(json.dumps(manifest))
     return {"data_set_roots": json.dumps({"ds-1": str(data_set)}), "root_path": str(tmp_path / "results")}

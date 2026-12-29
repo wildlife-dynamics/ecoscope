@@ -863,7 +863,7 @@ def test_each_read_form_is_its_source_alone(task, model):
 
 
 PATROL_TRACKS = [
-    {"slot": "geometry", "kind": "geometry", "geometry_type": "line", "default": "geometry"},
+    {"slot": "geometry", "kind": "geometry", "default": "geometry"},
     {"slot": "patrol_id", "kind": "id", "role": "patrol_id", "default": "patrol_id"},
     {"slot": "segment_start", "kind": "time", "default": "segment_start"},
     {"slot": "segment_end", "kind": "time", "default": "segment_end"},
@@ -871,7 +871,7 @@ PATROL_TRACKS = [
     {"slot": "timespan_seconds", "kind": "number", "role": "duration", "unit": "s", "default": "timespan_seconds"},
 ]
 EVENTS = [
-    {"slot": "geometry", "kind": "geometry", "geometry_type": "point", "default": "geometry"},
+    {"slot": "geometry", "kind": "geometry", "default": "geometry"},
     {"slot": "id", "kind": "id", "role": "event_id", "default": "id"},
     {"slot": "event_type", "kind": "category", "role": "event_type", "default": "event_type"},
     {"slot": "time", "kind": "time", "default": "time"},
@@ -915,7 +915,7 @@ WIDGET_SLOTS = {
         {"slot": "leg_member_days", "kind": "number", "role": "duration", "default": "leg_member_days"},
     ],
     "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups": [
-        {"slot": "geometry", "kind": "geometry", "geometry_type": "polygon", "default": "geometry"},
+        {"slot": "geometry", "kind": "geometry", "default": "geometry"},
         {"slot": "metadata", "kind": "other", "default": "metadata"},
     ],
 }
