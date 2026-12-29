@@ -1,6 +1,6 @@
 import geopandas as gpd
 import pandas as pd
-from shapely.geometry import LineString, Point
+from shapely.geometry import GeometryCollection, LineString, MultiPoint, Point
 
 from ecoscope.platform.column_roles import (
     BUILTIN_COLUMNS,
@@ -35,6 +35,16 @@ def test_infer_kinds_from_dtype():
 def test_infer_line_geometry():
     s = gpd.GeoSeries([LineString([(0, 0), (1, 1)])], crs="EPSG:4326")
     assert infer_column("geometry", s).geometry_type == "line"
+
+
+def test_a_geometry_column_of_mixed_types_infers_no_geometry_type():
+    line = LineString([(0, 0), (1, 1)])
+    mixed = gpd.GeoSeries([Point(0, 0), line])
+    assert infer_column("geometry", mixed).kind == "geometry"
+    assert infer_column("geometry", mixed).geometry_type is None
+    assert infer_column("geometry", gpd.GeoSeries([Point(0, 0), GeometryCollection([line])])).geometry_type is None
+    assert infer_column("geometry", gpd.GeoSeries([Point(0, 0), None, MultiPoint([(0, 0)])])).geometry_type == "point"
+    assert infer_column("geometry", gpd.GeoSeries([None, None])).geometry_type is None
 
 
 def test_describe_frame_keeps_declared_and_infers_the_rest_in_frame_order():
