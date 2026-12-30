@@ -4,13 +4,13 @@ import pandas as pd
 from pydantic import Field
 from wt_registry import register
 
-from ecoscope.platform.annotations import EmptyDataFrame
+from ecoscope.platform.annotations import AnyDataFrameOrEmpty, AnyGeoDataFrameOrEmpty, EmptyDataFrame
 from ecoscope.platform.schemas import RegionsGDF
 
 
 @register()
 def select_spatial_features_group(
-    groups: Annotated[RegionsGDF | EmptyDataFrame, Field(exclude=True)],
+    groups: Annotated[AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, Field(exclude=True)],
     spatial_features_group_name: Annotated[str, Field(description="The name of the group to use")],
 ) -> RegionsGDF | EmptyDataFrame:
     """Select one spatial features group from the all-groups table, as regions.

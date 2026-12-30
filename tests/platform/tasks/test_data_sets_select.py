@@ -90,3 +90,20 @@ def test_select_gives_the_columns_of_regions_and_no_others(all_groups_gdf):
     out = select_spatial_features_group(groups=all_groups_gdf, spatial_features_group_name="Blocks")
     assert sorted(out.columns) == ["feature_type", "geometry", "metadata", "name", "pk", "short_name"]
     assert {m["id"] for m in out["metadata"]} == set(all_groups_gdf["group_id"][:2])
+
+
+def test_select_as_a_workflow_calls_it_takes_a_table_with_only_the_columns_it_needs(all_groups_gdf):
+    from wt_task import task
+
+    slim = all_groups_gdf[["geometry", "group_name", "feature_type", "name"]]
+    out = task(select_spatial_features_group).validate().call(groups=slim, spatial_features_group_name="Blocks")
+    RegionsGDFSchema.validate(out)
+    assert out["name"].tolist() == ["Central", "East"]
+
+
+def test_select_as_a_workflow_calls_it_takes_the_table_of_an_unchosen_input():
+    from wt_task import task
+
+    groups = read_spatial_feature_groups_table(data_set_roots="{}", source=SpatialFeatureGroupsTable())
+    out = task(select_spatial_features_group).validate().call(groups=groups, spatial_features_group_name="")
+    assert len(out) == 0
