@@ -3,14 +3,13 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
-from ecoscope.platform.column_roles import ColumnDescription, GeometryType, Kind, Role, Unit, default_label
+from ecoscope.platform.column_roles import ColumnDescription, Kind, Role, Unit, default_label
 
 
 class ColumnSlot(BaseModel):
     slot: str
     kind: Kind | list[Kind]
     role: Role | None = None
-    geometry_type: GeometryType | None = None
     # A slot that reads a measurement in one unit; a column in another unit does not fit.
     unit: Unit | None = None
     optional: bool = False
@@ -56,7 +55,6 @@ def column_fits(slot: ColumnSlot, column: ColumnDescription) -> bool:
     return (
         (column.kind in slot.kind if isinstance(slot.kind, list) else column.kind == slot.kind)
         and (slot.role is None or slot.role == column.role)
-        and (slot.geometry_type is None or slot.geometry_type == column.geometry_type)
         and (slot.unit is None or slot.unit == column.unit)
     )
 

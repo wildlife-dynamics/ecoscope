@@ -1,10 +1,10 @@
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ecoscope.platform.annotations import CacheableModel
-from ecoscope.platform.column_roles import GeometryType, Kind, Role, Unit
+from ecoscope.platform.column_roles import Kind, Role, Unit
 from ecoscope.platform.column_slots import ColumnSlot
 
 TRANSFORM_KEYWORD = "ecoscope:transform"
@@ -20,7 +20,6 @@ def column_slot(
     kind: Kind | list[Kind],
     *,
     role: Role | None = None,
-    geometry_type: GeometryType | None = None,
     unit: Unit | None = None,
     default: str | None = None,
     optional: bool = False,
@@ -38,7 +37,6 @@ def column_slot(
         slot=slot,
         kind=kind,
         role=role,
-        geometry_type=geometry_type,
         unit=unit,
         default=default,
         optional=optional,
@@ -61,6 +59,9 @@ class SlotColumns(BaseModel, CacheableModel):
 
 
 class DataSetTable(BaseModel, CacheableModel):
+    # Whether the input may be left with no table chosen: its read then gives no rows.
+    OPTIONAL: ClassVar[bool] = False
+
     data_set: str | SkipJsonSchema[None] = Field(
         default=None, title="Data set", json_schema_extra=_transform("StudioDataSetResolver")
     )
@@ -156,7 +157,7 @@ class ValueTable(DataSetTable):
 
 
 class PatrolTracksColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
     segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
     segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
@@ -188,9 +189,7 @@ class PatrolTrajectoriesTable(DataSetTable):
 
 
 class SubjectRelocationsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="point", default="geometry"
-    )
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
     subject_subtype: str | SkipJsonSchema[None] = column_slot(
         "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
@@ -206,7 +205,7 @@ class SubjectRelocationsTable(DataSetTable):
 
 
 class SubjectTrajectoriesColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
     subject_subtype: str | SkipJsonSchema[None] = column_slot(
         "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
@@ -246,9 +245,7 @@ class SubjectNsdTable(DataSetTable):
 
 
 class EventsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="point", default="geometry"
-    )
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     id: str | SkipJsonSchema[None] = column_slot("id", "id", role="event_id", default="id")
     event_type: str | SkipJsonSchema[None] = column_slot(
         "event_type", "category", role="event_type", default="event_type"
@@ -289,13 +286,27 @@ class PatrolLegsTable(DataSetTable):
 
 
 class SpatialFeatureGroupsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="polygon", default="geometry"
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
+    group_name: str | SkipJsonSchema[None] = column_slot(
+        "group_name",
+        ["category", "text"],
+        default="group_name",
+        label="Group",
+        description="The group each feature belongs to: a region grouping is chosen by this name.",
     )
-    metadata: str | SkipJsonSchema[None] = column_slot("metadata", "other", default="metadata")
+    name: str | SkipJsonSchema[None] = column_slot(
+        "name",
+        ["text", "category"],
+        default="name",
+        label="Name",
+        description="Each feature's name: the regions results are summarized by.",
+    )
 
 
 class SpatialFeatureGroupsTable(DataSetTable):
+    # Read only to resolve spatial groupers, which a workflow may have none of.
+    OPTIONAL: ClassVar[bool] = True
+
     columns: SpatialFeatureGroupsColumns = Field(default_factory=SpatialFeatureGroupsColumns, title="Columns")
 
 
@@ -303,11 +314,11 @@ class MapLayerColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     color_by: str | SkipJsonSchema[None] = column_slot(
         "color_by",
-        "category",
+        ["category", "text"],
         optional=True,
         choice_only=True,
         label="Colour by",
-        description="Optional. A category column that colours the layer by its values.",
+        description="Optional. A category or text column that colours the layer by its values.",
     )
 
 

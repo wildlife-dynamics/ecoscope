@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, cast
@@ -1435,13 +1436,46 @@ def get_spatial_features_group(
     return cast(RegionsGDF, regions_gdf)
 
 
+# The geometry again as Web Mercator text, and references no table reads.
+_SPATIAL_FEATURE_UNUSED_COLUMNS = ["feature_geometry_webmercator", "spatialfile", "arcgis_item"]
+
+
+def _feature_type_names(client: EarthRangerBackends) -> dict[str, str]:
+    """The site's feature type names by id; none when the site would not list them."""
+    try:
+        types = client.api.get_feature_types()
+        return {str(t["id"]): str(t["name"]) for t in types if t.get("id") and t.get("name")}
+    except Exception as error:  # the names are a nicety: the table is still right with ids
+        logger.warning("Feature type names could not be read, so feature types show as ids: %s", error)
+        return {}
+
+
 @register(tags=["io"])
 def get_spatial_features_groups(client: EarthRangerSource) -> RegionsGDF | EmptyDataFrame:
+    """Every spatial feature group on the site, one row per feature.
+
+    Each row names its group twice: in `group_id` and `group_name`, plain columns a table
+    can be filtered and grouped by, and in `metadata`, as `get_spatial_features_group`
+    gives it. `feature_type` is the type's name, where EarthRanger gives the feature only
+    the type's id; an id the site's feature types do not list stays as it is. EarthRanger's
+    copies of the geometry and its unused file references are left out. A group that could
+    not be read is logged and left out.
+    """
     client = as_backends(client)
+    type_names = _feature_type_names(client)
     regions: list[pd.DataFrame] = []
-    for group in client.api.get_spatial_features_groups():
+    with warnings.catch_warnings(record=True) as skipped:
+        warnings.simplefilter("always")
+        groups = client.api.get_spatial_features_groups()
+    for warning in skipped:
+        logger.warning("%s", warning.message)
+    for group in groups:
         sfg = SpatialFeaturesGroup(**group)  # type: ignore[arg-type]
-        regions_gdf = sfg.features
+        regions_gdf = sfg.features.drop(columns=_SPATIAL_FEATURE_UNUSED_COLUMNS, errors="ignore")  # type: ignore[union-attr]
+        if type_names and "feature_type" in regions_gdf.columns:
+            regions_gdf["feature_type"] = regions_gdf["feature_type"].map(lambda t: type_names.get(str(t), t))
+        regions_gdf["group_id"] = sfg.id
+        regions_gdf["group_name"] = sfg.name
         regions_gdf["metadata"] = [{"id": sfg.id, "display_name": sfg.name}] * len(regions_gdf)  # type: ignore[assignment]
         regions.append(regions_gdf)  # type: ignore[arg-type]
     if not regions:
@@ -1953,6 +1987,17 @@ def _patrol_type_form_path(patrol_type: str) -> str:
 _SHARED_LEG_FORM_PATH = "activity/patrols/segments/types/default/schema"
 
 
+def _patrol_form_schema(client: EarthRangerSource, path: str, choices: dict | None = None) -> dict:
+    """A patrol form in canonical format, or {} when it cannot be read. ``choices`` shares
+    fetched choice lists across forms."""
+    try:
+        # Legs can be from a patrol type deactivated since; the leg form ignores the flag.
+        document = client.api._get(path, params={"include_inactive": "true"})  # type: ignore[attr-defined]
+        return _canonical_form_schema(client, document.get("json") or {}, choices)
+    except Exception:
+        return {}
+
+
 @register(tags=["io"])
 def process_patrol_segments_details(
     df: Annotated[
@@ -2019,12 +2064,7 @@ def process_patrol_segments_details(
 
     def form(path: str) -> dict:
         if path not in forms:
-            try:
-                # Legs can be from a patrol type deactivated since; the leg form ignores the flag.
-                document = client.api._get(path, params={"include_inactive": "true"})  # type: ignore[attr-defined]
-                forms[path] = _canonical_form_schema(client, document.get("json") or {}, choices)
-            except Exception:
-                forms[path] = {}
+            forms[path] = _patrol_form_schema(client, path, choices)
         return forms[path]
 
     def resolve(raw, path: str | None):

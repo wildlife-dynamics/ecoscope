@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Station",
+    "kind": "category",
+    "label": "Station",
+    "key": "station",
+    "keys": {},
+    "titles": {},
+    "options": [
+      {"value": "HQ", "raw": "hq", "declared": true},
+      {"value": "North Gate", "raw": "north_gate", "declared": true}
+    ],
+    "source": "earthranger",
+    "column": "patrol_segment_details"
+  },
+  {
+    "name": "Armed?",
+    "kind": "boolean",
+    "label": "Armed?",
+    "key": "armed",
+    "keys": {},
+    "titles": {},
+    "source": "earthranger",
+    "column": "patrol_segment_details"
+  },
+  {
+    "name": "Terrain",
+    "kind": "category",
+    "label": "Terrain",
+    "key": "terrain",
+    "keys": {"routine_patrol": "terrain"},
+    "titles": {"routine_patrol": {"flat": "Flat", "hill": "Hilly"}},
+    "options": [
+      {"value": "Flat", "raw": "flat", "declared": true},
+      {"value": "Hilly", "raw": "hill", "declared": true}
+    ],
+    "source": "earthranger",
+    "column": "patrol_type_details"
+  },
+  {
+    "name": "Km at start",
+    "kind": "number",
+    "label": "Km at start",
+    "key": "km_start",
+    "keys": {"routine_patrol": "km_start"},
+    "titles": {},
+    "source": "earthranger",
+    "column": "patrol_type_details"
+  }
+]

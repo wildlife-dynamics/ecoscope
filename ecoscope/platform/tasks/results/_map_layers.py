@@ -1,4 +1,4 @@
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import pandas as pd
@@ -7,7 +7,6 @@ from pydantic.json_schema import SkipJsonSchema
 from wt_registry import register
 
 from ecoscope.platform.annotations import CacheableModel
-from ecoscope.platform.column_roles import _GEOMETRY_TYPES, GeometryType
 from ecoscope.platform.data_sets import DataSetSchemaError
 from ecoscope.platform.tasks.data_sets._read import DataSetRoots, _resolve_table
 from ecoscope.platform.tasks.data_sets._sources import MapLayerTable
@@ -43,12 +42,25 @@ FILL_COLOR_COLUMN = "layer_fill_color"
 POLYGON_FILL_ALPHA = 0.4
 LAYERS_LEGEND_TITLE = "Layers"
 
+# What a layer is drawn as, by the shapely type of its table's geometries.
+GeometryType = Literal["point", "line", "polygon"]
+
+_GEOMETRY_TYPES: dict[str, GeometryType] = {
+    "Point": "point",
+    "MultiPoint": "point",
+    "LineString": "line",
+    "MultiLineString": "line",
+    "Polygon": "polygon",
+    "MultiPolygon": "polygon",
+}
 _LAYER_TYPES: dict[GeometryType, str] = {
     "point": "GeoArrowScatterplotLayer",
     "line": "GeoArrowPathLayer",
     "polygon": "GeoArrowPolygonLayer",
 }
 _DEFAULT_SIZES: dict[GeometryType, float] = {"point": 5, "line": 3, "polygon": 1}
+# A layer of several geometry types is drawn in this order, so points stay on top.
+_DRAW_ORDER: tuple[GeometryType, ...] = ("polygon", "line", "point")
 
 
 class MapLayer(BaseModel, CacheableModel):
@@ -78,12 +90,17 @@ def _rgba(hex_color: str, alpha: float = 1.0) -> tuple[int, int, int, int]:
     return (int(hex_color[1:3], 16), int(hex_color[3:5], 16), int(hex_color[5:7], 16), round(255 * alpha))
 
 
-def _geometry_type(gdf: gpd.GeoDataFrame, name: str) -> GeometryType:
-    found = {_GEOMETRY_TYPES.get(t) for t in gdf.geometry.geom_type.unique()}
-    if len(found) != 1 or None in found:
-        kinds = ", ".join(sorted(str(t) for t in gdf.geometry.geom_type.unique()))
-        raise DataSetSchemaError(f"{name}: a layer draws points, lines or polygons, not a mix; found {kinds}")
-    return cast(GeometryType, found.pop())
+def _split_by_geometry_type(gdf: gpd.GeoDataFrame, name: str) -> list[tuple[GeometryType, gpd.GeoDataFrame]]:
+    """The rows of each geometry type, in drawing order; a geometry collection is taken apart first."""
+    while (collections := gdf.geometry.geom_type == "GeometryCollection").any():
+        parts = gdf[collections].explode(ignore_index=True)
+        parts = parts[parts.geometry.notna() & ~parts.geometry.is_empty]
+        gdf = pd.concat([gdf[~collections], parts], ignore_index=True)
+    types = gdf.geometry.geom_type.map(_GEOMETRY_TYPES)
+    if types.isna().any():
+        kinds = ", ".join(sorted(gdf.geometry.geom_type[types.isna()].unique()))
+        raise DataSetSchemaError(f"{name}: a layer draws points, lines and polygons; found {kinds}")
+    return [(t, gdf[types == t].reset_index(drop=True)) for t in _DRAW_ORDER if (types == t).any()]
 
 
 def _style(geometry_type: GeometryType, layer: MapLayer) -> LayerStyle:
@@ -115,9 +132,13 @@ def create_map_layers(
 ) -> Annotated[list[PydeckLayerDefinition], Field()]:
     """Read a table per layer and make each a map layer fitting its geometry: points, lines or polygons.
 
+    A table that mixes them is drawn as one layer of each type it has, polygons at the
+    bottom and points on top, sharing the layer's settings, colours and legend. The parts
+    of a geometry collection are drawn each as its own type, with its row's values.
+
     Each layer's `source` is as `read_data_set_table` takes it, with the geometry column
     chosen in `columns` (by default the one called `geometry`) and, optionally, a
-    category column to colour by. A layer's data is written to `root_path` as GeoArrow
+    category or text column to colour by. A layer's data is written to `root_path` as GeoArrow
     parquet with its colours. Rows without a geometry are left out, and a layer with no
     row left is not drawn. Errors name a layer `layers[i]`, counting from 1.
     Each layer is written in EPSG:4326; a table without a CRS is taken to be in it already.
@@ -131,7 +152,8 @@ def create_map_layers(
         root_path: Where each layer's data is written.
 
     Returns:
-        The layers to pass to `draw_map` as `geo_layers`.
+        The layers to pass to `draw_map` as `geo_layers`: one per layer, or one per
+        geometry type of a layer that mixes them.
     """
     definitions: list[PydeckLayerDefinition] = []
     shared_legend: list[LegendValue] = []
@@ -146,40 +168,44 @@ def create_map_layers(
             continue
         # `draw_map` draws a layer's written data as it is, so it is written in degrees.
         gdf = gdf.to_crs("EPSG:4326")
-        geometry_type = _geometry_type(gdf, name)
         title = layer.name or cast(str, layer.source.table)
         legend: LegendSegment | None = None
 
         shown = [c for c in gdf.columns if c != gdf.geometry.name]
+        # Coloured before it is split by geometry type, so a value has one colour in every part.
         if color_by := resolved.get("color_by"):
             labels = gdf[color_by].map(lambda v: NO_VALUE_LABEL if pd.isna(v) else str(v))
             values = sorted(set(labels) - {NO_VALUE_LABEL})
             colors = {v: LAYER_PALETTE[i % len(LAYER_PALETTE)] for i, v in enumerate(values)}
             if NO_VALUE_LABEL in set(labels):
                 colors[NO_VALUE_LABEL] = NO_VALUE_COLOR
-            hexes = labels.map(colors)
+            gdf[COLOR_COLUMN] = labels.map(colors)
             if layer.show_in_legend:
                 legend = LegendSegment(title=title, values=[LegendValue(label=k, color=v) for k, v in colors.items()])
         else:
             color = layer.color or LAYER_PALETTE[index % len(LAYER_PALETTE)]
-            hexes = pd.Series([color] * len(gdf), index=gdf.index)
+            gdf[COLOR_COLUMN] = color
             if layer.show_in_legend:
                 shared_legend.append(LegendValue(label=title, color=color))
-        gdf[COLOR_COLUMN] = hexes.map(_rgba)
-        if geometry_type == "polygon":
-            gdf[FILL_COLOR_COLUMN] = hexes.map(lambda h: _rgba(h, POLYGON_FILL_ALPHA))
 
-        definitions.append(
-            PydeckLayerDefinition(
-                layer_type=_LAYER_TYPES[geometry_type],
-                layer_style=_style(geometry_type, layer),
-                legend=legend,
-                geodataframe=gdf,
-                data_url=persist_geoarrow_for_pydeck(gdf=gdf, root_path=root_path),
-                zoom=True,
-                tooltip_columns=shown,
+        # A layer of several geometry types has its own legend on the first of them only.
+        for geometry_type, part in _split_by_geometry_type(gdf, name):
+            hexes = part[COLOR_COLUMN]
+            part[COLOR_COLUMN] = hexes.map(_rgba)
+            if geometry_type == "polygon":
+                part[FILL_COLOR_COLUMN] = hexes.map(lambda h: _rgba(h, POLYGON_FILL_ALPHA))
+            definitions.append(
+                PydeckLayerDefinition(
+                    layer_type=_LAYER_TYPES[geometry_type],
+                    layer_style=_style(geometry_type, layer),
+                    legend=legend,
+                    geodataframe=part,
+                    data_url=persist_geoarrow_for_pydeck(gdf=part, root_path=root_path),
+                    zoom=True,
+                    tooltip_columns=shown,
+                )
             )
-        )
+            legend = None
     if shared_legend:
         # `draw_map` takes one legend per layer: the one-colour layers' entries ride on the first layer without one.
         first = next(d for d in definitions if d.legend is None)

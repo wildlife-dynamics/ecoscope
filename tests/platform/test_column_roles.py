@@ -27,14 +27,25 @@ def test_infer_kinds_from_dtype():
     )
     kinds = {c: infer_column(c, df[c]).kind for c in df.columns}
     assert kinds == {"n": "number", "t": "time", "s": "text", "b": "boolean", "l": "other", "geometry": "geometry"}
-    assert infer_column("geometry", df["geometry"]).geometry_type == "point"
     assert infer_column("s", df["s"]).source == "inferred"
     assert infer_column("dist_meters", df["n"]).label == "Dist meters"
 
 
-def test_infer_line_geometry():
-    s = gpd.GeoSeries([LineString([(0, 0), (1, 1)])], crs="EPSG:4326")
-    assert infer_column("geometry", s).geometry_type == "line"
+def test_a_geometry_column_is_described_as_geometry_whatever_it_holds():
+    line = LineString([(0, 0), (1, 1)])
+    for shapes in ([Point(0, 0)], [line], [Point(0, 0), line]):
+        described = infer_column("geometry", gpd.GeoSeries(shapes, crs="EPSG:4326"))
+        assert described.kind == "geometry" and "geometry_type" not in described.model_dump()
+
+
+def test_a_description_and_a_slot_written_with_a_geometry_type_still_load_and_fit():
+    # As manifests and compiled forms from before the geometry type was removed carry it.
+    column = ColumnDescription.model_validate(
+        {"name": "geometry", "kind": "geometry", "label": "Geometry", "geometry_type": "line", "source": "builtin"}
+    )
+    slot = ColumnSlot.model_validate({"slot": "geometry", "kind": "geometry", "geometry_type": "point"})
+    assert "geometry_type" not in column.model_dump() and "geometry_type" not in slot.model_dump()
+    assert resolve_slots([slot], [column], {}) == ({"geometry": "geometry"}, [])
 
 
 def test_describe_frame_keeps_declared_and_infers_the_rest_in_frame_order():
@@ -140,13 +151,15 @@ def test_builtin_roles_and_units():
     tracks, events, legs = _by_name("patrol_tracks"), _by_name("patrol_events"), _by_name("patrol_legs")
     assert (tracks["dist_meters"].role, tracks["dist_meters"].unit) == ("distance", "m")
     assert (tracks["timespan_seconds"].role, tracks["timespan_seconds"].unit) == ("duration", "s")
-    assert (tracks["geometry"].kind, tracks["geometry"].geometry_type) == ("geometry", "line")
+    assert tracks["geometry"].kind == "geometry"
     assert tracks["patrol_type"].role == "patrol_type" and tracks["patrol_type__value"].kind == "category"
     assert (events["id"].kind, events["id"].role) == ("id", "event_id")
-    assert events["event_type"].role == "event_type" and events["geometry"].geometry_type == "point"
+    assert events["event_type"].role == "event_type"
     assert (legs["patrol_subject"].kind, legs["patrol_subject"].role) == ("category", None)
     assert (legs["leg_member_days"].role, legs["leg_member_days"].unit) == ("duration", "d")
     assert _by_name("spatial_feature_groups")["metadata"].kind == "other"
+    assert _by_name("spatial_feature_groups")["group_name"].kind == "category"
+    assert _by_name("spatial_feature_groups")["group_id"].kind == "id"
     assert all(c.source == "builtin" for cols in BUILTIN_COLUMNS.values() for c in cols)
 
 
@@ -239,5 +252,3 @@ def test_subject_tables_declare_subject_identity_columns():
     assert (traj["dist_meters"].role, traj["dist_meters"].unit) == ("distance", "m")
     assert (traj["timespan_seconds"].role, traj["timespan_seconds"].unit) == ("duration", "s")
     assert (traj["nsd"].role, traj["is_night"].role) == ("nsd", "is_night")
-    assert traj["geometry"].geometry_type == "line"
-    assert {c.name: c for c in BUILTIN_COLUMNS["subject_relocations"]}["geometry"].geometry_type == "point"

@@ -5,14 +5,19 @@ import pandas as pd
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 import pytest
 from pydantic import ValidationError
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import GeometryCollection, LinearRing, LineString, MultiPoint, Point, Polygon
 from wt_registry.jsonschema import jsonschema_from_task_func
 
 from ecoscope.platform.column_roles import ColumnDescription
 from ecoscope.platform.data_sets import MANIFEST_FILENAME, DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import MapLayerTable, gather_data_sets, slots_of
 from ecoscope.platform.tasks.results import MapLayer, create_map_layers, draw_map
-from ecoscope.platform.tasks.results._map_layers import LAYER_PALETTE, LAYERS_LEGEND_TITLE, NO_VALUE_LABEL
+from ecoscope.platform.tasks.results._map_layers import (
+    LAYER_PALETTE,
+    LAYERS_LEGEND_TITLE,
+    NO_VALUE_LABEL,
+    _split_by_geometry_type,
+)
 
 
 def frame(geometries, **columns):
@@ -30,6 +35,19 @@ def root(tmp_path):
         "roads": frame([LineString([(36, -1), (37, -2)])], surface=["tarmac"]),
         "zones": frame([Polygon([(36, -1), (37, -1), (37, -2)])], zone=["north"]),
         "mixed": frame([Point(36, -1), LineString([(36, -1), (37, -2)])], label=["a", "b"]),
+        "everything": frame(
+            [Point(36, -1), LineString([(36, -1), (37, -2)]), Polygon([(36, -1), (37, -1), (37, -2)])],
+            label=["a", "b", "a"],
+        ),
+        "collected": frame(
+            [
+                GeometryCollection(
+                    [Point(36, -1), GeometryCollection([LineString([(36, -1), (37, -2)]), GeometryCollection()])]
+                ),
+                MultiPoint([(36, -1), (37, -2)]),
+            ],
+            label=["a", "b"],
+        ),
         "nowhere": frame([None], label=["a"]),
         "projected": frame([Point(36, -1), None], label=["a", "b"]).to_crs("EPSG:32737"),
         "counts": pd.DataFrame({"species": ["lion"], "n": [1]}),
@@ -45,8 +63,10 @@ def root(tmp_path):
     manifest["tables"]["sightings"]["columns"] = [
         describe("species", "category"),
         describe("n", "number"),
-        describe("geometry", "geometry", geometry_type="point"),
+        describe("geometry", "geometry"),
     ]
+    manifest["tables"]["everything"]["columns"] = [describe("label", "category"), describe("geometry", "geometry")]
+    manifest["tables"]["roads"]["columns"] = [describe("surface", "text"), describe("geometry", "geometry")]
     (data_set / MANIFEST_FILENAME).write_text(json.dumps(manifest))
     return {"data_set_roots": json.dumps({"ds-1": str(data_set)}), "root_path": str(tmp_path / "results")}
 
@@ -76,6 +96,12 @@ def test_a_layer_coloured_by_a_column_has_its_own_legend(root):
     assert points.geodataframe["layer_color"].nunique() == 3
 
 
+def test_a_layer_is_coloured_by_a_text_column_as_by_a_category(root):
+    (lines,) = create_map_layers(layers=[layer("roads", {"color_by": "surface"}, name="Roads")], **root)
+    assert (lines.legend.title, [v.label for v in lines.legend.values]) == ("Roads", ["tarmac"])
+    assert slots_of(MapLayerTable)[1].kind == ["category", "text"]
+
+
 def test_no_column_is_coloured_by_unless_chosen(root):
     (points,) = create_map_layers(layers=[layer("sightings")], **root)
     assert points.geodataframe["layer_color"].nunique() == 1
@@ -99,6 +125,61 @@ def test_a_layer_left_out_of_the_legend(root):
     assert [[v.label for v in legend.values] for legend in legends] == [["roads"]]
 
 
+def test_a_layer_of_mixed_geometries_draws_polygons_then_lines_then_points(root):
+    lines, points = create_map_layers(layers=[layer("mixed")], **root)
+    assert [lines.layer_type, points.layer_type] == ["GeoArrowPathLayer", "GeoArrowScatterplotLayer"]
+    assert (lines.geodataframe["label"].tolist(), points.geodataframe["label"].tolist()) == (["b"], ["a"])
+    assert lines.data_url != points.data_url
+
+    layers = create_map_layers(layers=[layer("everything")], **root)
+    assert [d.layer_type for d in layers] == ["GeoArrowPolygonLayer", "GeoArrowPathLayer", "GeoArrowScatterplotLayer"]
+    assert all(d.zoom for d in layers)
+    assert [d["@@type"] for d in draw_map(geo_layers=layers, output_type="json").layers] == [
+        d.layer_type for d in layers
+    ]
+
+
+def test_a_geometry_collection_is_drawn_part_by_part(root):
+    lines, points = create_map_layers(layers=[layer("collected")], **root)
+    assert lines.geodataframe["label"].tolist() == ["a"]
+    assert sorted(points.geodataframe["label"]) == ["a", "b"]
+    assert sorted(points.geodataframe.geometry.geom_type) == ["MultiPoint", "Point"]
+
+
+def test_a_mixed_layer_of_one_colour_is_one_legend_entry(root):
+    layers = create_map_layers(layers=[layer("everything", name="All"), layer("roads")], **root)
+    assert [d.legend is not None for d in layers] == [True, False, False, False]
+    assert [(v.label, v.color) for v in layers[0].legend.values] == [
+        ("All", LAYER_PALETTE[0]),
+        ("roads", LAYER_PALETTE[1]),
+    ]
+    assert {c for d in layers[:3] for c in d.geodataframe["layer_color"]} == {(31, 119, 180, 255)}
+    assert "layer_fill_color" in layers[0].geodataframe and "layer_fill_color" not in layers[1].geodataframe
+
+
+def test_a_mixed_layer_coloured_by_a_column_has_one_legend_and_shares_its_colours(root):
+    polygons, lines, points = create_map_layers(layers=[layer("everything", {"color_by": "label"}, name="All")], **root)
+    assert (polygons.legend.title, lines.legend, points.legend) == ("All", None, None)
+    assert [v.label for v in polygons.legend.values] == ["a", "b"]
+    assert polygons.geodataframe["layer_color"].tolist() == points.geodataframe["layer_color"].tolist()
+    assert lines.geodataframe["layer_color"].tolist() != points.geodataframe["layer_color"].tolist()
+
+
+def test_each_part_of_a_mixed_layer_takes_the_size_of_its_kind_unless_one_is_set(root):
+    polygons, lines, points = create_map_layers(layers=[layer("everything")], **root)
+    sizes = (polygons.layer_style.get_line_width, lines.layer_style.get_width, points.layer_style.get_radius)
+    assert sizes == (1, 3, 5)
+    polygons, lines, points = create_map_layers(layers=[layer("everything", size=9, show_tooltips=False)], **root)
+    sizes = (polygons.layer_style.get_line_width, lines.layer_style.get_width, points.layer_style.get_radius)
+    assert sizes == (9, 9, 9)
+    assert not any(d.layer_style.pickable for d in (polygons, lines, points))
+
+
+def test_a_geometry_that_is_no_point_line_or_polygon_names_its_layer():
+    with pytest.raises(DataSetSchemaError, match=r"layers\[2\]: .*found LinearRing"):
+        _split_by_geometry_type(frame([LinearRing([(36, -1), (37, -1), (37, -2)]), Point(36, -1)]), "layers[2]")
+
+
 def test_a_layer_with_no_geometry_left_is_not_drawn(root):
     assert create_map_layers(layers=[layer("nowhere")], **root) == []
 
@@ -113,7 +194,6 @@ def test_a_layer_in_a_projected_crs_is_written_in_degrees(root):
 @pytest.mark.parametrize(
     "table, message",
     [
-        ("mixed", r"layers\[1\]: a layer draws points, lines or polygons, not a mix"),
         ("counts", r"layers\[1\]: Geometry \(slot_unfilled\)"),
         (None, r"layers\[1\]: no table chosen"),
     ],

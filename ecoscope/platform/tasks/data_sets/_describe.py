@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import time
@@ -23,7 +24,12 @@ from ecoscope.platform.connections import EarthRangerSource, as_backends
 from ecoscope.platform.data_sets import get_table_type
 from ecoscope.platform.tasks.data_sets._steps import _skipped_to_empty
 from ecoscope.platform.tasks.filter import TimezoneInfo
-from ecoscope.platform.tasks.io._earthranger import _event_type_schema
+from ecoscope.platform.tasks.io._earthranger import (
+    _SHARED_LEG_FORM_PATH,
+    _event_type_schema,
+    _patrol_form_schema,
+    _patrol_type_form_path,
+)
 from ecoscope.platform.tasks.io._incidents import _events_by_ids
 
 logger = logging.getLogger(__name__)
@@ -179,12 +185,22 @@ def describe_event_details(
     backends = as_backends(client) if client is not None else None
     types = sorted(df["event_type"].dropna().unique().tolist()) if "event_type" in df.columns else []
     taken = {str(c) for c in df.columns if c != "event_details"}
+    # {} when the schema cannot be read
+    return _describe_forms([(t, _event_type_schema(backends, t)) for t in types], taken)
+
+
+def _describe_forms(forms: list[tuple[str | None, dict]], taken: set[str]) -> list[dict[str, Any]]:
+    """One description per field title of `forms`, each a (type, canonical schema) pair.
+
+    Fields with the same title in different forms share one column. A form with no type
+    (one every row answers) leaves `keys` and `titles` empty: its rows are read by the
+    description's own `key` and options.
+    """
     described: dict[str, ColumnDescription] = {}
     merged: dict[str, list[ColumnOption]] = {}
     keys: dict[str, dict[str, str]] = {}
     titles: dict[str, dict[str, dict[str, str]]] = {}
-    for event_type in types:
-        schema = _event_type_schema(backends, event_type)  # {} when the schema cannot be read
+    for form_type, schema in forms:
         properties = schema.get("properties") or {}
         ordered = [k for k in schema.get("ordered_keys") or [] if k in properties]
         ordered += [k for k in properties if k not in ordered]
@@ -205,9 +221,10 @@ def describe_event_details(
             options = _field_options(field)
             known = {o.value for o in merged[name]}
             merged[name] += [o for o in options if o.value not in known]
-            keys[name][event_type] = key
-            if options:
-                titles[name][event_type] = {str(o.raw): o.value for o in options}
+            if form_type is not None:
+                keys[name][form_type] = key
+                if options:
+                    titles[name][form_type] = {str(o.raw): o.value for o in options}
     for name, d in described.items():
         options = sorted(merged[name], key=lambda o: o.value.casefold())
         d.options = options or None if d.kind in _OPTION_KINDS else None
@@ -270,10 +287,26 @@ def unpack_event_details(
     else:
         rows = [{} for _ in range(len(df))]
     types = [t if isinstance(t, str) else None for t in df.get("event_type", pd.Series(None, index=df.index))]
+    taken = {str(c) for c in df.columns if c != "event_details"}
+    out_columns = _detail_columns(rows, types, columns, timezone, taken, df.index)
+    return _with_detail_columns(df.drop(columns="event_details", errors="ignore"), out_columns)
+
+
+def _detail_columns(
+    rows: list[dict],
+    types: list[str | None],
+    columns: list[dict[str, Any]],
+    timezone: TimezoneInfo | None,
+    taken: set[str],
+    index: pd.Index,
+) -> dict[str, pd.Series]:
+    """One series per description in `columns`, then one per key of `rows` that none claims.
+
+    `taken` gains every name given out.
+    """
     specs = [(ColumnDescription.model_validate(c), c.get("keys") or {}, c.get("titles") or {}) for c in columns]
     claimed = {t: {_key_for(d.key or d.name, by_type, t) for d, by_type, _ in specs} for t in set(types)}
     out_columns: dict[str, pd.Series] = {}
-    taken = {str(c) for c in df.columns if c != "event_details"}
     for d, by_type, by_title in specs:
         shared = {o.raw: o.value for o in d.options or [] if o.raw is not None}
         values = []
@@ -285,7 +318,7 @@ def unpack_event_details(
             elif d.kind == "multi_category" and isinstance(v, list):
                 v = [_title(i, titles) for i in v]
             values.append(v)
-        series = pd.Series(values, index=df.index, dtype=object)
+        series = pd.Series(values, index=index, dtype=object)
         if d.kind not in ("category", "multi_category"):
             series = _convert(series, d.kind, timezone)
         out_columns[d.name] = series
@@ -295,15 +328,116 @@ def unpack_event_details(
         name = _unique_name(str(key), taken)
         taken.add(name)
         out_columns[name] = pd.Series(
-            [None if key in claimed[t] else r.get(key) for r, t in zip(rows, types)], index=df.index, dtype=object
+            [None if key in claimed[t] else r.get(key) for r, t in zip(rows, types)], index=index, dtype=object
         )
-    out = df.drop(columns="event_details", errors="ignore")
+    return out_columns
+
+
+def _with_detail_columns(out: Any, out_columns: dict[str, pd.Series]) -> Any:
     if not out_columns:
         return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, out)
     return cast(
         AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty,
-        pd.concat([out, pd.DataFrame(out_columns, index=df.index)], axis=1),
+        pd.concat([out, pd.DataFrame(out_columns, index=out.index)], axis=1),
     )
+
+
+# The shared leg form's answers first: a patrol type field with one of its titles is the `(2)`.
+_PATROL_DETAILS = ("patrol_segment_details", "patrol_type_details")
+
+
+def _patrol_type_values(df: Any) -> list[str | None]:
+    """Each row's patrol type as EarthRanger stores it, which `add_patrol_type_display_names` keeps in `__value`."""
+    column = "patrol_type__value" if "patrol_type__value" in df.columns else "patrol_type"
+    if column not in df.columns:
+        return [None] * len(df)
+    return [t if isinstance(t, str) and t else None for t in df[column]]
+
+
+@register(tags=["io"])
+def describe_patrol_details(
+    df: Annotated[AnyDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)],
+    client: EarthRangerSource,
+) -> ColumnDescriptions:
+    """Describe one column per patrol detail field title of the legs or tracks in `df`, from EarthRanger's patrol forms.
+
+    A leg answers two forms: the site's shared leg form, in `patrol_segment_details`, and
+    its patrol type's form, in `patrol_type_details`. Fields with the same title across
+    patrol types share one column; a patrol type field titled as a shared leg field, or a
+    second field with the same title in one form, becomes `Title (2)`. Besides its
+    description, each entry carries `column` (the details column it reads), `keys` (patrol
+    type -> field key) and `titles` (patrol type -> raw choice -> display title), which
+    `unpack_patrol_details` uses to read and title each row.
+
+    A frame with neither details column (patrol forms not enabled on the site) has no
+    descriptions, and a form that cannot be read describes nothing.
+    """
+    present = [c for c in _PATROL_DETAILS if c in df.columns]
+    if not present:
+        return []
+    backends = as_backends(client)
+    choices: dict[str, dict] = {}
+    taken = {str(c) for c in df.columns if c not in _PATROL_DETAILS}
+    described: list[dict[str, Any]] = []
+    for column in present:
+        if column == "patrol_segment_details":
+            forms: list[tuple[str | None, dict]] = [
+                (None, _patrol_form_schema(backends, _SHARED_LEG_FORM_PATH, choices))
+            ]
+        else:
+            types = sorted({t for t in _patrol_type_values(df) if t is not None})
+            forms = [(t, _patrol_form_schema(backends, _patrol_type_form_path(t), choices)) for t in types]
+        entries = _describe_forms(forms, taken)
+        taken |= {e["name"] for e in entries}
+        described += [{**e, "column": column} for e in entries]
+    return described
+
+
+def _details_dicts(values: Any) -> list[dict]:
+    """Each value as a dict: patrol details are JSON strings from EarthRanger's API and the warehouse alike."""
+    parsed: dict[str, dict] = {}
+
+    def as_dict(value: Any) -> dict:
+        if isinstance(value, dict):
+            return unwrap_legacy_choices(dict(value))
+        if not isinstance(value, str):
+            return {}
+        if value not in parsed:
+            try:
+                loaded = json.loads(value)
+            except ValueError:
+                loaded = None
+            parsed[value] = unwrap_legacy_choices(loaded) if isinstance(loaded, dict) else {}
+        return parsed[value]
+
+    return [as_dict(v) for v in values]
+
+
+@register()
+def unpack_patrol_details(
+    df: Annotated[
+        AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, SkippedDependencyFallback(_skipped_to_empty), Field(exclude=True)
+    ],
+    columns: Annotated[list[dict[str, Any]], Field(exclude=True)],
+    timezone: Annotated[TimezoneInfo | None, Field(exclude=True)] = None,
+) -> AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty:
+    """Replace `patrol_segment_details` and `patrol_type_details` with one column per described field.
+
+    `columns` is what `describe_patrol_details` gave for this frame; dates are in `timezone`
+    (UTC when not given). Detail keys that no description claims become columns of their
+    own, named after the key (made unique against existing columns); `updates` is dropped.
+    A frame with neither details column is returned as it is.
+    """
+    if not set(_PATROL_DETAILS) & set(df.columns):
+        return cast(AnyDataFrameOrEmpty | AnyGeoDataFrameOrEmpty, df)
+    taken = {str(c) for c in df.columns if c not in _PATROL_DETAILS}
+    out_columns: dict[str, pd.Series] = {}
+    for column in _PATROL_DETAILS:
+        described = [c for c in columns if c.get("column") == column]
+        rows = _details_dicts(df[column]) if column in df.columns else [{} for _ in range(len(df))]
+        types: list[str | None] = _patrol_type_values(df) if column == "patrol_type_details" else [None] * len(df)
+        out_columns.update(_detail_columns(rows, types, described, timezone, taken, df.index))
+    return _with_detail_columns(df.drop(columns=list(_PATROL_DETAILS), errors="ignore"), out_columns)
 
 
 def _sorted_unique(options: list[ColumnOption]) -> list[ColumnOption]:

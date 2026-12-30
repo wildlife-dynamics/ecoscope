@@ -103,6 +103,8 @@ def _resolve_table(
     if not isinstance(roots, dict) or not all(isinstance(v, str) for v in roots.values()):
         raise DataSetSchemaError("ECOSCOPE_WORKFLOWS_DATA_SETS is not a JSON object of data set id to results root")
 
+    if type(source).OPTIONAL and not source.data_set and not source.table:
+        return cast(AnyDataFrameOrEmpty, pd.DataFrame()), {}
     if not source.data_set or not source.table:
         raise DataSetSchemaError(f"{name}: no table chosen")
     if source.data_set not in roots:
@@ -489,6 +491,9 @@ def read_spatial_feature_groups_table(
 
     As `read_data_set_table`, with the slots of `SpatialFeatureGroupsTable`. Errors name this input
     `spatial_feature_groups`.
+
+    The input is optional: with no data set and no table chosen, the read gives a table
+    with no rows and no columns.
 
     Args:
         data_set_roots: JSON map of data set ids to results roots.
