@@ -100,3 +100,23 @@ def test_get_spatial_features_groups_example_return_selects_by_name():
     for name in ("Blocks", "Sectors"):
         selected = gdf[gdf.metadata.apply(lambda m: m["display_name"]) == name]
         assert len(selected) == 2
+
+
+def test_get_spatial_features_groups_names_each_feature_type(spatial_features_group_payloads):
+    api = MagicMock()
+    api.get_spatial_features_groups.return_value = spatial_features_group_payloads
+    type_id = spatial_features_group_payloads[0]["features"]["feature_type"].iloc[0]
+    api.get_feature_types.return_value = [{"id": type_id, "name": "Ranch"}, {"id": "other", "name": "Road"}]
+    gdf = get_spatial_features_groups(client=EarthRangerBackends(api=api, warehouse=None))
+    assert set(gdf["feature_type"]) == {"Ranch"}
+
+
+def test_get_spatial_features_groups_keeps_the_type_id_when_the_names_cannot_be_read(
+    spatial_features_group_payloads,
+):
+    api = MagicMock()
+    api.get_spatial_features_groups.return_value = spatial_features_group_payloads
+    api.get_feature_types.side_effect = RuntimeError("403")
+    type_id = spatial_features_group_payloads[0]["features"]["feature_type"].iloc[0]
+    gdf = get_spatial_features_groups(client=EarthRangerBackends(api=api, warehouse=None))
+    assert set(gdf["feature_type"]) == {type_id}

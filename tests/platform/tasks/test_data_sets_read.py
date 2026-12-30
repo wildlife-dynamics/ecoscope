@@ -916,7 +916,8 @@ WIDGET_SLOTS = {
     ],
     "patrol-effort-table and patrol-encounter-rate-stats spatial_feature_groups": [
         {"slot": "geometry", "kind": "geometry", "default": "geometry"},
-        {"slot": "metadata", "kind": "other", "default": "metadata"},
+        {"slot": "group_name", "kind": ["category", "text"], "default": "group_name", "label": "Group"},
+        {"slot": "name", "kind": ["text", "category"], "default": "name"},
     ],
 }
 

@@ -75,3 +75,18 @@ def test_an_unchosen_feature_groups_table_reads_as_no_rows_and_selects_no_group(
 def test_a_half_chosen_feature_groups_table_is_still_an_error():
     with pytest.raises(Exception, match="spatial_feature_groups: no table chosen"):
         read_spatial_feature_groups_table(data_set_roots="{}", source=SpatialFeatureGroupsTable(data_set="spatial"))
+
+
+def test_select_needs_only_a_geometry_a_name_and_a_group(all_groups_gdf):
+    slim = all_groups_gdf[["name", "group_name", "geometry"]]
+    out = select_spatial_features_group(groups=slim, spatial_features_group_name="Sectors")
+    RegionsGDFSchema.validate(out)
+    assert out["name"].tolist() == ["West", "Central"]
+    assert out["pk"].tolist() == ["0", "1"]
+    assert {m["display_name"] for m in out["metadata"]} == {"Sectors"}
+
+
+def test_select_gives_the_columns_of_regions_and_no_others(all_groups_gdf):
+    out = select_spatial_features_group(groups=all_groups_gdf, spatial_features_group_name="Blocks")
+    assert sorted(out.columns) == ["feature_type", "geometry", "metadata", "name", "pk", "short_name"]
+    assert {m["id"] for m in out["metadata"]} == set(all_groups_gdf["group_id"][:2])

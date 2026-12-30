@@ -287,7 +287,20 @@ class PatrolLegsTable(DataSetTable):
 
 class SpatialFeatureGroupsColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
-    metadata: str | SkipJsonSchema[None] = column_slot("metadata", "other", default="metadata")
+    group_name: str | SkipJsonSchema[None] = column_slot(
+        "group_name",
+        ["category", "text"],
+        default="group_name",
+        label="Group",
+        description="The group each feature belongs to: a region grouping is chosen by this name.",
+    )
+    name: str | SkipJsonSchema[None] = column_slot(
+        "name",
+        ["text", "category"],
+        default="name",
+        label="Name",
+        description="Each feature's name: the regions results are summarized by.",
+    )
 
 
 class SpatialFeatureGroupsTable(DataSetTable):
@@ -301,11 +314,11 @@ class MapLayerColumns(SlotColumns):
     geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     color_by: str | SkipJsonSchema[None] = column_slot(
         "color_by",
-        "category",
+        ["category", "text"],
         optional=True,
         choice_only=True,
         label="Colour by",
-        description="Optional. A category column that colours the layer by its values.",
+        description="Optional. A category or text column that colours the layer by its values.",
     )
 
 
