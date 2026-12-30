@@ -1972,6 +1972,17 @@ def _patrol_type_form_path(patrol_type: str) -> str:
 _SHARED_LEG_FORM_PATH = "activity/patrols/segments/types/default/schema"
 
 
+def _patrol_form_schema(client: EarthRangerSource, path: str, choices: dict | None = None) -> dict:
+    """A patrol form in canonical format, or {} when it cannot be read. ``choices`` shares
+    fetched choice lists across forms."""
+    try:
+        # Legs can be from a patrol type deactivated since; the leg form ignores the flag.
+        document = client.api._get(path, params={"include_inactive": "true"})  # type: ignore[attr-defined]
+        return _canonical_form_schema(client, document.get("json") or {}, choices)
+    except Exception:
+        return {}
+
+
 @register(tags=["io"])
 def process_patrol_segments_details(
     df: Annotated[
@@ -2038,12 +2049,7 @@ def process_patrol_segments_details(
 
     def form(path: str) -> dict:
         if path not in forms:
-            try:
-                # Legs can be from a patrol type deactivated since; the leg form ignores the flag.
-                document = client.api._get(path, params={"include_inactive": "true"})  # type: ignore[attr-defined]
-                forms[path] = _canonical_form_schema(client, document.get("json") or {}, choices)
-            except Exception:
-                forms[path] = {}
+            forms[path] = _patrol_form_schema(client, path, choices)
         return forms[path]
 
     def resolve(raw, path: str | None):
