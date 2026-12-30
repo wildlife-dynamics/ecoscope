@@ -138,7 +138,7 @@ def create_map_layers(
 
     Each layer's `source` is as `read_data_set_table` takes it, with the geometry column
     chosen in `columns` (by default the one called `geometry`) and, optionally, a
-    category column to colour by. A layer's data is written to `root_path` as GeoArrow
+    category or text column to colour by. A layer's data is written to `root_path` as GeoArrow
     parquet with its colours. Rows without a geometry are left out, and a layer with no
     row left is not drawn. Errors name a layer `layers[i]`, counting from 1.
     Each layer is written in EPSG:4326; a table without a CRS is taken to be in it already.

@@ -66,6 +66,7 @@ def root(tmp_path):
         describe("geometry", "geometry"),
     ]
     manifest["tables"]["everything"]["columns"] = [describe("label", "category"), describe("geometry", "geometry")]
+    manifest["tables"]["roads"]["columns"] = [describe("surface", "text"), describe("geometry", "geometry")]
     (data_set / MANIFEST_FILENAME).write_text(json.dumps(manifest))
     return {"data_set_roots": json.dumps({"ds-1": str(data_set)}), "root_path": str(tmp_path / "results")}
 
@@ -93,6 +94,12 @@ def test_a_layer_coloured_by_a_column_has_its_own_legend(root):
     assert points.legend.title == "Sightings"
     assert [v.label for v in points.legend.values] == ["lion", "zebra", NO_VALUE_LABEL]
     assert points.geodataframe["layer_color"].nunique() == 3
+
+
+def test_a_layer_is_coloured_by_a_text_column_as_by_a_category(root):
+    (lines,) = create_map_layers(layers=[layer("roads", {"color_by": "surface"}, name="Roads")], **root)
+    assert (lines.legend.title, [v.label for v in lines.legend.values]) == ("Roads", ["tarmac"])
+    assert slots_of(MapLayerTable)[1].kind == ["category", "text"]
 
 
 def test_no_column_is_coloured_by_unless_chosen(root):
