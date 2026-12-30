@@ -14,7 +14,11 @@ from shapely.geometry.base import BaseGeometry
 try:
     import astroplan  # type: ignore[import-untyped]
     import astropy.units as u  # type: ignore[import-untyped]
-    from astropy.coordinates import EarthLocation  # type: ignore[import-untyped]
+    from astropy.coordinates import (  # type: ignore[import-untyped]
+        AltAz,
+        EarthLocation,
+        get_body,
+    )
     from astropy.coordinates.erfa_astrom import (  # type: ignore[import-untyped]
         ErfaAstromInterpolator,
         erfa_astrom,
@@ -107,7 +111,13 @@ def is_night(
         warnings.filterwarnings("ignore", "Geometry is in a geographic CRS.", UserWarning)
         coords = geometry if (geometry.geom_type == "Point").all() else geometry.centroid
         with erfa_astrom.set(ErfaAstromInterpolator(time_resolution)):
-            return astroplan.Observer(to_EarthLocation(coords)).is_night(time)
+            # Not `astroplan.Observer.is_night`: since astroplan 1.0 it caches the sun's
+            # position under a key built from the observer's location, which cannot be
+            # hashed when there is one location per row.
+            location = to_EarthLocation(coords)
+            obstime = Time(time)
+            sun = get_body("sun", obstime, location=location)
+            return sun.transform_to(AltAz(location=location, obstime=obstime)).alt < 0 * u.deg
 
 
 def night_window(
