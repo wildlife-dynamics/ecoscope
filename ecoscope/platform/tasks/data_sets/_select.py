@@ -15,7 +15,8 @@ def select_spatial_features_group(
     """Select one spatial features group from the all-groups table.
 
     Args:
-        groups: The spatial feature groups table; each row's metadata carries the group display name.
+        groups: The spatial feature groups table; each row's `group_name`, or its metadata in a
+            table written without that column, carries the group display name.
         spatial_features_group_name: The display name of the group to keep. Empty means no group.
 
     Returns:
@@ -24,8 +25,15 @@ def select_spatial_features_group(
     if not spatial_features_group_name:
         return cast(EmptyDataFrame, groups.iloc[0:0])
     if groups.empty:
-        raise ValueError("Spatial groupers need spatial feature groups; the bound data set has none.")
-    names = groups["metadata"].map(lambda m: m["display_name"])
+        raise ValueError(
+            "Grouping by region needs spatial feature groups: connect a spatial feature groups "
+            "data set that has groups to this output."
+        )
+    # A table written before the groups had a column of their own names them in `metadata` only.
+    if "group_name" in groups.columns:
+        names = groups["group_name"]
+    else:
+        names = groups["metadata"].map(lambda m: m["display_name"])
     if spatial_features_group_name not in set(names):
         raise ValueError(
             f"Spatial features group {spatial_features_group_name!r} not found; "

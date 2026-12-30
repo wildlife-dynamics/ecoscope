@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -61,6 +61,9 @@ class SlotColumns(BaseModel, CacheableModel):
 
 
 class DataSetTable(BaseModel, CacheableModel):
+    # Whether the input may be left with no table chosen: its read then gives no rows.
+    OPTIONAL: ClassVar[bool] = False
+
     data_set: str | SkipJsonSchema[None] = Field(
         default=None, title="Data set", json_schema_extra=_transform("StudioDataSetResolver")
     )
@@ -296,6 +299,9 @@ class SpatialFeatureGroupsColumns(SlotColumns):
 
 
 class SpatialFeatureGroupsTable(DataSetTable):
+    # Read only to resolve spatial groupers, which a workflow may have none of.
+    OPTIONAL: ClassVar[bool] = True
+
     columns: SpatialFeatureGroupsColumns = Field(default_factory=SpatialFeatureGroupsColumns, title="Columns")
 
 
