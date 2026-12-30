@@ -84,15 +84,13 @@
     "slots": [
       {
         "slot": "shape",
-        "kind": "geometry",
-        "geometry_type": "point"
+        "kind": "geometry"
       }
     ],
     "columns": [
       {
-        "name": "geometry",
-        "kind": "geometry",
-        "geometry_type": "line"
+        "name": "n",
+        "kind": "number"
       }
     ],
     "chosen": {},
@@ -367,19 +365,17 @@
     "problems": []
   },
   {
-    "name": "geometry type must match when the slot names one",
+    "name": "a geometry column fills a geometry slot",
     "slots": [
       {
         "slot": "shape",
-        "kind": "geometry",
-        "geometry_type": "polygon"
+        "kind": "geometry"
       }
     ],
     "columns": [
       {
         "name": "geometry",
-        "kind": "geometry",
-        "geometry_type": "polygon"
+        "kind": "geometry"
       }
     ],
     "chosen": {},
@@ -1073,8 +1069,7 @@
       },
       {
         "name": "geometry",
-        "kind": "geometry",
-        "geometry_type": "point"
+        "kind": "geometry"
       }
     ],
     "chosen": {},
@@ -1105,8 +1100,7 @@
       },
       {
         "name": "geometry",
-        "kind": "geometry",
-        "geometry_type": "point"
+        "kind": "geometry"
       }
     ],
     "chosen": {

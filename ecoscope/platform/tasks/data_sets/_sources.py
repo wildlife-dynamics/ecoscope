@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ecoscope.platform.annotations import CacheableModel
-from ecoscope.platform.column_roles import GeometryType, Kind, Role, Unit
+from ecoscope.platform.column_roles import Kind, Role, Unit
 from ecoscope.platform.column_slots import ColumnSlot
 
 TRANSFORM_KEYWORD = "ecoscope:transform"
@@ -20,7 +20,6 @@ def column_slot(
     kind: Kind | list[Kind],
     *,
     role: Role | None = None,
-    geometry_type: GeometryType | None = None,
     unit: Unit | None = None,
     default: str | None = None,
     optional: bool = False,
@@ -38,7 +37,6 @@ def column_slot(
         slot=slot,
         kind=kind,
         role=role,
-        geometry_type=geometry_type,
         unit=unit,
         default=default,
         optional=optional,
@@ -159,7 +157,7 @@ class ValueTable(DataSetTable):
 
 
 class PatrolTracksColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     patrol_id: str | SkipJsonSchema[None] = column_slot("patrol_id", "id", role="patrol_id", default="patrol_id")
     segment_start: str | SkipJsonSchema[None] = column_slot("segment_start", "time", default="segment_start")
     segment_end: str | SkipJsonSchema[None] = column_slot("segment_end", "time", default="segment_end")
@@ -191,9 +189,7 @@ class PatrolTrajectoriesTable(DataSetTable):
 
 
 class SubjectRelocationsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="point", default="geometry"
-    )
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
     subject_subtype: str | SkipJsonSchema[None] = column_slot(
         "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
@@ -209,7 +205,7 @@ class SubjectRelocationsTable(DataSetTable):
 
 
 class SubjectTrajectoriesColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", geometry_type="line", default="geometry")
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     subject_id: str | SkipJsonSchema[None] = column_slot("subject_id", "id", role="subject_id", default="groupby_col")
     subject_subtype: str | SkipJsonSchema[None] = column_slot(
         "subject_subtype", "category", role="subject_subtype", default="subject_subtype"
@@ -249,9 +245,7 @@ class SubjectNsdTable(DataSetTable):
 
 
 class EventsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="point", default="geometry"
-    )
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     id: str | SkipJsonSchema[None] = column_slot("id", "id", role="event_id", default="id")
     event_type: str | SkipJsonSchema[None] = column_slot(
         "event_type", "category", role="event_type", default="event_type"
@@ -292,9 +286,7 @@ class PatrolLegsTable(DataSetTable):
 
 
 class SpatialFeatureGroupsColumns(SlotColumns):
-    geometry: str | SkipJsonSchema[None] = column_slot(
-        "geometry", "geometry", geometry_type="polygon", default="geometry"
-    )
+    geometry: str | SkipJsonSchema[None] = column_slot("geometry", "geometry", default="geometry")
     metadata: str | SkipJsonSchema[None] = column_slot("metadata", "other", default="metadata")
 
 
