@@ -233,8 +233,8 @@ def test_table_without_rows_takes_the_columns_of_its_steps(tmp_path, events):
 
 
 def test_table_without_rows_still_has_its_steps_validated(tmp_path, events):
-    with pytest.raises(ValueError, match="step 1: unknown task 'explode'"):
-        apply(events.iloc[0:0], tmp_path, step("explode", column_name="event_type"))
+    with pytest.raises(ValueError, match="step 1: unknown task 'apply_sql_query'"):
+        apply(events.iloc[0:0], tmp_path, step("apply_sql_query", query="select 1"))
 
 
 def test_skipped_upstream_step_is_an_empty_frame(tmp_path):
@@ -706,3 +706,81 @@ def test_table_type_is_not_in_the_form_schema():
     assert "table_type" not in schema["properties"]
     assert schema["required"] == ["df", "table_id", "root_path"]
     assert schema.get("$defs", {}) == {}
+
+
+TAGS = {
+    "name": "tags",
+    "kind": "multi_category",
+    "label": "Tags",
+    "key": "tags",
+    "source": "earthranger",
+    "options": [{"value": "Snare", "raw": "snare"}, {"value": "Carcass", "raw": "carcass"}],
+}
+_COUNT_BY_TAG = step(
+    "summarize_df",
+    groupby_cols=["tags"],
+    summary_params=[{"display_name": "events", "aggregator": "count", "column": "id"}],
+)
+
+
+@pytest.fixture
+def tagged():
+    return pd.DataFrame({"id": ["e1", "e2", "e3", "e4"], "tags": [["Snare", "Carcass"], ["Snare"], [], None]})
+
+
+def test_a_list_column_cannot_be_grouped_by_until_it_is_exploded(tmp_path, tagged):
+    with pytest.raises(ValueError, match="step 1: summarize_df: unhashable type: 'list'"):
+        apply(tagged, tmp_path, _COUNT_BY_TAG)
+
+    result = apply(tagged, tmp_path, step("explode", column_name="tags"), _COUNT_BY_TAG)
+    assert result.to_dict("list") == {"tags": ["Carcass", "Snare"], "events": [1, 2]}
+    assert [s["rows"] for s in preview(tmp_path)["steps"]] == [4, 5, 2]
+
+
+def test_explode_step_gives_a_row_per_value_and_keeps_a_row_without_one(tmp_path, tagged):
+    result = apply(tagged, tmp_path, step("explode", column_name="tags"))
+    assert result["id"].tolist() == ["e1", "e1", "e2", "e3", "e4"]
+    assert result["tags"].tolist()[:3] == ["Snare", "Carcass", "Snare"] and result["tags"][3:].isna().all()
+    exploded = preview(tmp_path)["steps"][1]
+    assert exploded["error"] is None
+    assert [row["tags"] for row in exploded["sample"]] == ["Snare", "Carcass", "Snare", None, None]
+
+
+def test_explode_step_needs_only_its_column():
+    schema = processing_step_schemas()["explode"]
+    assert schema["required"] == ["column_name"]
+    assert schema["properties"]["ignore_index"]["default"] is False
+
+
+def test_explode_step_keeps_an_index_level_and_can_renumber_the_rows(tmp_path, tagged):
+    by_site = tagged.set_index(pd.Index(["north", "south", "east", "west"], name="site"))
+    kept = apply(by_site, tmp_path, step("explode", column_name="tags"))
+    assert kept["site"].tolist() == ["north", "north", "south", "east", "west"]
+
+    numbered = apply(tagged, tmp_path, step("explode", column_name="tags", ignore_index=True))
+    assert numbered.index.tolist() == [0, 1, 2, 3, 4]
+
+
+def test_an_exploded_multi_category_column_is_a_category(tmp_path, tagged):
+    for frame in (tagged, tagged.iloc[0:0]):
+        apply_processing_steps(
+            df=frame,
+            table_id="events",
+            root_path=str(tmp_path),
+            columns=[TAGS],
+            steps=[step("explode", column_name="tags"), _COUNT_BY_TAG],
+        )
+        source, exploded, counted = (
+            {c["name"]: c for c in entry["columns"]}["tags"] for entry in preview(tmp_path)["steps"]
+        )
+        assert source["kind"] == "multi_category"
+        for column in (exploded, counted):
+            assert (column["kind"], column["label"], column["key"]) == ("category", "Tags", "tags")
+            assert [o["value"] for o in column["options"]] == ["Snare", "Carcass"]
+    assert exploded["values"] == []
+
+
+def test_an_exploded_list_column_nothing_declared_is_described_by_its_values(tmp_path, tagged):
+    apply(tagged, tmp_path, step("explode", column_name="tags"))
+    source, exploded = ({c["name"]: c for c in entry["columns"]}["tags"] for entry in preview(tmp_path)["steps"])
+    assert (source["kind"], exploded["kind"], exploded["label"]) == ("other", "text", "Tags")
