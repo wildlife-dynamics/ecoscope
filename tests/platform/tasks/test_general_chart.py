@@ -267,3 +267,137 @@ def test_pie_sorts_categories_by_their_text():
 
     assert '"labels":["a","b","c"]' in plot
     assert _pie_values(dataframe=df, statistic="sum") == [6, 1, 3]
+
+
+ID_DF = pd.DataFrame(
+    {
+        "category": ["a", "a", "a", "b", "b", "b"],
+        "value": ["e1", "e1", "e2", "e3", None, "e3"],
+        "series": ["x", "y", "y", "x", "x", "y"],
+    }
+)
+ID_TIME_DF = pd.DataFrame(
+    {
+        "category": pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-06", "2026-01-13"], utc=True),
+        "value": ["e1", "e1", "e2", "e2"],
+    }
+)
+
+
+def _traces(**kwargs):
+    spec = draw_general_chart(output_type="json", **kwargs)
+    return [(trace["name"], list(trace["x"]), list(trace["y"])) for trace in spec.model_dump()["data"]]
+
+
+@pytest.mark.parametrize("chart_type", ["bar", "line"])
+def test_unique_count_counts_the_distinct_text_values_per_category(chart_type):
+    traces = _traces(dataframe=ID_DF[["category", "value"]], chart_type=chart_type, statistic="nunique")
+
+    assert traces == [("Unique count", ["a", "b"], [2, 1])]
+
+
+def test_unique_count_splits_by_series():
+    traces = _traces(dataframe=ID_DF, chart_type="bar", statistic="nunique")
+
+    assert traces == [("x", ["a", "b"], [1, 1]), ("y", ["a", "b"], [2, 1])]
+
+
+def test_unique_count_of_a_category_without_values_is_zero():
+    df = pd.DataFrame({"category": ["a", "b", "b"], "value": ["e1", None, None]})
+
+    assert _traces(dataframe=df, chart_type="bar", statistic="nunique") == [("Unique count", ["a", "b"], [1, 0])]
+
+
+def test_unique_count_on_a_time_x_axis_counts_per_interval():
+    traces = _traces(dataframe=ID_TIME_DF, chart_type="line", statistic="nunique", time_interval="week")
+
+    assert [y for _, _, y in traces] == [[2, 1]]
+
+
+def test_unique_count_on_a_time_x_axis_without_an_interval_counts_per_raw_value():
+    traces = _traces(dataframe=ID_TIME_DF, chart_type="line", statistic="nunique")
+
+    assert [y for _, _, y in traces] == [[1, 2, 1]]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [True, False, True, True],
+        pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-01", "2026-01-03"], utc=True),
+        pd.Categorical(["u", "v", "u", "w"]),
+        [["a", "b"], ["b"], ["a", "b"], None],
+        [{"a": 1}, {"a": 2}, {"a": 1}, {"a": 3}],
+        [np.array(["a", "b"]), np.array(["b"]), np.array(["a", "b"]), np.array(["c"])],
+        [1, 2, 1, 3],
+    ],
+    ids=["boolean", "time", "category", "list", "dict", "array", "number"],
+)
+def test_unique_count_takes_any_kind_of_column(values):
+    df = pd.DataFrame({"category": ["a", "a", "a", "b"], "value": values})
+    last = 0 if values[-1] is None else 1
+
+    assert _traces(dataframe=df, chart_type="bar", statistic="nunique") == [("Unique count", ["a", "b"], [2, last])]
+    assert _pie_values(dataframe=df, statistic="nunique") == [2, last]
+
+
+def test_pie_unique_count_counts_the_distinct_text_values_per_slice():
+    assert _pie_values(dataframe=ID_DF[["category", "value"]], statistic="nunique") == [2, 1]
+
+
+def test_unique_count_without_a_value_column_names_the_field():
+    with pytest.raises(ValueError, match="Value: choose a column, or set Statistic to Count."):
+        draw_general_chart(dataframe=ID_DF[["category"]], chart_type="bar", statistic="nunique")
+    with pytest.raises(ValueError, match="Value: choose a column, or set Statistic to Count."):
+        draw_general_pie_chart(dataframe=ID_DF[["category"]], statistic="nunique")
+
+
+NOT_A_NUMBER = "Value: choose a number column, or set Statistic to Count or Unique count."
+
+
+@pytest.mark.parametrize("statistic", ["sum", "mean", "min", "max", "median"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["e1", "e1", "e2"],
+        ["1", "2", "3"],
+        [True, False, True],
+        pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-01"], utc=True),
+        [["a"], ["b"], ["a"]],
+    ],
+    ids=["text", "number text", "boolean", "time", "list"],
+)
+def test_a_number_statistic_of_a_column_that_is_not_a_number_names_the_fix(statistic, values):
+    df = pd.DataFrame({"category": ["a", "a", "b"], "value": values})
+
+    with pytest.raises(ValueError, match=NOT_A_NUMBER):
+        draw_general_chart(dataframe=df, chart_type="bar", statistic=statistic)
+    with pytest.raises(ValueError, match=NOT_A_NUMBER):
+        draw_general_pie_chart(dataframe=df, statistic=statistic)
+
+
+def test_count_ignores_a_value_column_that_is_not_a_number():
+    assert _traces(dataframe=ID_DF[["category", "value"]], chart_type="bar") == [("Count", ["a", "b"], [3, 3])]
+    assert _pie_values(dataframe=ID_DF[["category", "value"]]) == [3, 3]
+
+
+@pytest.mark.parametrize(
+    "values, maxima",
+    [
+        (pd.array([2, 3, 5], dtype="Int64"), [5, 3]),
+        (pd.Series([2, 3, 5], dtype=object), [5, 3]),
+        (pd.Series([2.0, None, 5.0], dtype=object), [5, None]),
+        ([2.0, np.nan, 5.0], [5, None]),
+    ],
+    ids=["nullable", "object", "object with none", "float with nan"],
+)
+def test_a_number_statistic_takes_numbers_however_they_are_stored(values, maxima):
+    df = pd.DataFrame({"category": ["a", "b", "a"], "value": values})
+
+    assert _traces(dataframe=df, chart_type="bar", statistic="max") == [("Max", ["a", "b"], maxima)]
+
+
+def test_a_number_statistic_of_a_value_column_without_values_draws_no_error():
+    df = pd.DataFrame({"category": ["a", "b"], "value": [None, None]})
+
+    assert [x for _, x, _ in _traces(dataframe=df, chart_type="bar", statistic="sum")] == [["a", "b"]]
