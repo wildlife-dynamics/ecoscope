@@ -81,11 +81,18 @@ class CategoryValueTable(DataSetTable):
 
 _CHART_COLUMNS_HELP = "Choose the columns the chart reads from the table."
 _X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
-_VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+_VALUE_HELP = (
+    "Optional. The column the Statistic summarizes: any column for Unique count, a number column "
+    "for the others. Leave empty to count rows."
+)
+# Number first: the kind the other statistics need.
+_VALUE_KINDS: tuple[Kind, ...] = ("number", "category", "multi_category", "boolean", "text", "time", "id", "other")
 
 
 def _value_slot() -> Any:
-    return column_slot("value", "number", optional=True, choice_only=True, label="Value", description=_VALUE_HELP)
+    return column_slot(
+        "value", list(_VALUE_KINDS), optional=True, choice_only=True, label="Value", description=_VALUE_HELP
+    )
 
 
 def _series_slot(mark: str) -> Any:
@@ -139,7 +146,7 @@ class PieChartTable(DataSetTable):
 class ValueColumns(SlotColumns):
     value: str | SkipJsonSchema[None] = column_slot(
         "value",
-        ["number", "category", "multi_category", "boolean", "text", "time", "id", "other"],
+        list(_VALUE_KINDS),
         optional=True,
         choice_only=True,
         label="Column",
