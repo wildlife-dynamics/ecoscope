@@ -16,9 +16,22 @@ MEMBER_COLUMNS = ("patrol_members", "patrol_member_names")
 @register()
 def explode(
     df: AnyDataFrame,
-    column_name: Annotated[str, Field(description="The column name to explode.")],
-    ignore_index: Annotated[bool, Field(description="Whether to ignore the index.")],
+    column_name: Annotated[str, Field(description="The column whose lists become one row per value.")],
+    ignore_index: Annotated[
+        bool,
+        Field(
+            description=(
+                "Number the rows 0, 1, 2, ... instead of repeating a row's index for each of its values. "
+                "Default is False."
+            )
+        ),
+    ] = False,
 ) -> AnyDataFrame:
+    """Give each value of a list column its own row, repeating the row's other columns.
+
+    A value that is not a list keeps its row as it is. An empty list keeps one row, with a
+    missing value.
+    """
     return cast(
         AnyDataFrame,
         df.explode(column_name, ignore_index),

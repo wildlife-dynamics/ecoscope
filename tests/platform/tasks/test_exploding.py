@@ -23,6 +23,14 @@ def test_explode():
     pd.testing.assert_frame_equal(exploded_df, expected_df)
 
 
+def test_explode_keeps_the_index_by_default():
+    df = pd.DataFrame({"column": [["a", "b"], ["c"]]}, index=pd.Index(["x", "y"], name="key"))
+
+    exploded_df = explode(df, "column")
+    assert exploded_df.index.tolist() == ["x", "x", "y"] and exploded_df.index.name == "key"
+    assert exploded_df["column"].tolist() == ["a", "b", "c"]
+
+
 def test_explode_for_groupers_explodes_only_selected_list_columns():
     df = pd.DataFrame(
         {

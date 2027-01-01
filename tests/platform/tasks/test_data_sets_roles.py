@@ -340,3 +340,16 @@ def test_map_values_on_a_numeric_category_maps_its_options_as_the_data(caplog):
     out = advance_columns(before, "map_values", params, after)
     # 100 is mapped and 300 kept, both as the text the data and EarthRanger give.
     assert [o.value for o in out[0].options] == ["High", "300"]
+
+
+def test_explode_makes_a_multi_category_column_a_category_and_leaves_the_rest():
+    tags = _col("tags", "multi_category", key="tags", options=[ColumnOption(value="Snare", raw="snare")])
+    frame = pd.DataFrame({"Species": ["Lion", "Lion"], "tags": ["Snare", "Trap"], "dist_meters": [1.0, 1.0]})
+    out = advance_columns([SPECIES, tags, DIST], "explode", {"column_name": "tags"}, frame)
+    assert [c.kind for c in out] == ["category", "category", "number"]
+    assert (out[1].key, out[1].source) == ("tags", "builtin")
+    assert [(o.value, o.declared) for o in out[1].options] == [("Snare", True), ("Trap", False)]
+    assert out[0] == SPECIES and out[2] == DIST
+
+    out = advance_columns([SPECIES, tags], "explode", {"column_name": "Species"}, frame)
+    assert [c.kind for c in out[:2]] == ["category", "multi_category"]

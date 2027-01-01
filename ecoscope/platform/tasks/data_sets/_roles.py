@@ -141,12 +141,27 @@ def _summarize_df(columns: list[ColumnDescription], params: dict[str, Any], fram
     return out
 
 
-# Steps that rename, remap or regroup columns. Any other step (filter_df, sort_values,
+def _explode(columns: list[ColumnDescription], params: dict[str, Any], frame: pd.DataFrame):
+    name = params["column_name"]
+    out = []
+    for column in columns:
+        if column.name == name and column.kind == "multi_category":
+            column = column.model_copy(update={"kind": "category"})
+        elif column.name == name and column.kind == "other" and name in frame.columns and frame[name].notna().any():
+            # Lists nothing declared: what they held says what the column is now.
+            inferred = infer_column(name, frame[name])
+            column = inferred.model_copy(update={"label": column.label, "key": column.key})
+        out.append(column)
+    return out
+
+
+# Steps that rename, remap, regroup or unnest columns. Any other step (filter_df, sort_values,
 # fill_na, convert_values_to_timezone, ...) keeps the descriptions it was given.
 _RULES: dict[str, Callable[[list[ColumnDescription], dict[str, Any], pd.DataFrame], list[ColumnDescription]]] = {
     "map_columns": _map_columns,
     "map_values": _map_values,
     "add_temporal_index": _add_temporal_index,
+    "explode": _explode,
     "summarize_df": _summarize_df,
 }
 
