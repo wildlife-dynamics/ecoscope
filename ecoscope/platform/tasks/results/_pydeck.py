@@ -1235,15 +1235,16 @@ def draw_map(
                         layer_def.layer_type,
                     )
 
-    if legend_values:
-        if legend_style.format_title:
-            legend_values = [
-                LegendSegment(title=legend_style.display_name(lv.title), values=lv.values) for lv in legend_values
-            ]
+    if legend_style.format_title:
+        legend_values = [
+            LegendSegment(title=legend_style.display_name(lv.title), values=lv.values) for lv in legend_values
+        ]
+    legend_segments = [segment for segment in _merge_same_title_segments(legend_values) if segment.values]
+    if legend_segments:
         map_widgets.append(
             pdk.Widget(
                 "LegendWidget",
-                legend_values=_merge_same_title_segments(legend_values),
+                legend_values=legend_segments,
                 placement=legend_style.placement,
             )
         )
