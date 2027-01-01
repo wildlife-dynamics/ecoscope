@@ -1121,6 +1121,9 @@ def draw_map(
     """
     Creates a map based on the provided layer definitions and configuration.
 
+    The legend has one segment per legend title across the layers. A segment with no values (e.g. a
+    legend from a dataframe with no rows) is left out, and a map with no segment left has no legend.
+
     Args:
     geo_layers (PydeckLayerDefinition | list[PydeckLayerDefinition] | None): Map layers to add to the map.
     tile_layers (list): A named tile layer, ie OpenStreetMap.
@@ -1235,15 +1238,16 @@ def draw_map(
                         layer_def.layer_type,
                     )
 
-    if legend_values:
-        if legend_style.format_title:
-            legend_values = [
-                LegendSegment(title=legend_style.display_name(lv.title), values=lv.values) for lv in legend_values
-            ]
+    if legend_style.format_title:
+        legend_values = [
+            LegendSegment(title=legend_style.display_name(lv.title), values=lv.values) for lv in legend_values
+        ]
+    legend_segments = [segment for segment in _merge_same_title_segments(legend_values) if segment.values]
+    if legend_segments:
         map_widgets.append(
             pdk.Widget(
                 "LegendWidget",
-                legend_values=_merge_same_title_segments(legend_values),
+                legend_values=legend_segments,
                 placement=legend_style.placement,
             )
         )

@@ -475,6 +475,74 @@ def test_legends_with_the_same_title_are_merged(gdf_with_points):
     assert [v["label"] for v in segment["values"]] == ["Fire", "Snare", "Fence"]
 
 
+def _legend_widgets(spec):
+    return [w for w in spec["widgets"] if w["@@type"] == "LegendWidget"]
+
+
+def _layer_with_dataframe_legend(gdf, title):
+    return create_scatterplot_layer(
+        geodataframe=gdf,
+        layer_style=ScatterplotLayerStyle(get_radius=500, get_fill_color="color"),
+        legend=LegendFromDataframe(title=title, label_column="category", color_column="color"),
+    )
+
+
+def test_legend_from_empty_dataframe_adds_no_segment(gdf_with_points):
+    points = _layer_with_dataframe_legend(gdf_with_points, "Event Type")
+    overlay = _layer_with_dataframe_legend(gdf_with_points.iloc[0:0], "Overlay")
+    expected = LegendFromDataframe(
+        title="Event Type", label_column="category", color_column="color"
+    ).build_legend_from_dataframe(gdf_with_points)
+
+    for layers in ([points, overlay], [overlay, points]):
+        spec = draw_map(geo_layers=layers, output_type="json").model_dump()
+
+        (legend,) = _legend_widgets(spec)
+        (segment,) = legend["legendValues"]
+        assert segment["title"] == "Event Type"
+        assert [(v["label"], v["color"]) for v in segment["values"]] == [(v.label, v.color) for v in expected.values]
+
+
+def test_legends_with_the_same_title_keep_entries_when_one_is_empty(gdf_with_points):
+    empty = _layer_with_dataframe_legend(gdf_with_points.iloc[0:0], "Event Type")
+    points = create_scatterplot_layer(
+        geodataframe=gdf_with_points,
+        layer_style=ScatterplotLayerStyle(get_radius=500, get_fill_color="color"),
+        legend=LegendSegment(
+            title="Event Type",
+            values=[LegendValue(label="Fire", color="#FF0000"), LegendValue(label="Snare", color="#00FF00")],
+        ),
+    )
+
+    for layers in ([empty, points], [points, empty]):
+        spec = draw_map(geo_layers=layers, output_type="json").model_dump()
+
+        (legend,) = _legend_widgets(spec)
+        (segment,) = legend["legendValues"]
+        assert segment["title"] == "Event Type"
+        assert [v["label"] for v in segment["values"]] == ["Fire", "Snare"]
+
+
+def test_map_with_only_empty_legend_segments_has_no_legend(gdf_with_points):
+    no_rows = gdf_with_points.iloc[0:0]
+    from_dataframe = _layer_with_dataframe_legend(no_rows, "Overlay")
+    explicit = create_scatterplot_layer(
+        geodataframe=gdf_with_points,
+        layer_style=ScatterplotLayerStyle(get_radius=500, get_fill_color="color"),
+        legend=LegendSegment(title="Nothing", values=[]),
+    )
+    without_legend = create_scatterplot_layer(
+        geodataframe=gdf_with_points,
+        layer_style=ScatterplotLayerStyle(get_radius=500, get_fill_color="color"),
+    )
+
+    spec = draw_map(geo_layers=[from_dataframe, explicit], output_type="json").model_dump()
+    no_legend_spec = draw_map(geo_layers=[without_legend], output_type="json").model_dump()
+
+    assert _legend_widgets(spec) == []
+    assert [w["@@type"] for w in spec["widgets"]] == [w["@@type"] for w in no_legend_spec["widgets"]]
+
+
 def test_legend_style_format_title_display_name():
     style = LegendStyle()
     formatted = LegendStyle(format_title=True)
