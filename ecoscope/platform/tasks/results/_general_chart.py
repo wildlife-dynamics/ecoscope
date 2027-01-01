@@ -148,6 +148,8 @@ def draw_general_chart(
     x axis: a time, number or category column), and optionally `value` and `series`.
     A `series` column splits the chart into one series per value, and rows without one
     are drawn as a "No value" series; without the column the chart draws a single series.
+    Unique count takes a `value` column of any kind and leaves out missing values; the
+    other statistics need a number column. Count does not read the `value` column.
     Time settings are ignored when the x axis is not a time column.
 
     Args:
@@ -247,6 +249,8 @@ def draw_general_pie_chart(
 
     The dataframe holds the columns bound to the chart's slots: `category` and
     optionally `value`. Rows without a category are dropped.
+    Unique count takes a `value` column of any kind and leaves out missing values; the
+    other statistics need a number column. Count does not read the `value` column.
 
     Args:
     dataframe (pd.DataFrame): The input dataframe.
