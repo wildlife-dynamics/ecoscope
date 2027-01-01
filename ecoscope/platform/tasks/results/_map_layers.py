@@ -34,6 +34,11 @@ LAYER_PALETTE = [
     "#bcbd22",
     "#17becf",
 ]
+# The keyword of a layer's `color` form schema that holds `LAYER_PALETTE`, in order, so an editor can show
+# the colour an empty one is drawn with: the layer at position i of `layers`, counting from 0, takes colour
+# i modulo the palette's length. Every layer counts, also one that sets a colour, is coloured by a column
+# or is not drawn, so a layer's colour depends on its place alone, not on the layers around it.
+DEFAULT_COLORS_KEYWORD = "ecoscope:default_colors"
 NO_VALUE_LABEL = "No value"
 NO_VALUE_COLOR = "#9e9e9e"
 # The columns a layer's colours are written to; kept out of its tooltips.
@@ -74,7 +79,7 @@ class MapLayer(BaseModel, CacheableModel):
         default=None,
         title="Colour",
         description="Used when no “Colour by” column is chosen. Picked for you when empty.",
-        json_schema_extra={"format": "color"},
+        json_schema_extra={"format": "color", DEFAULT_COLORS_KEYWORD: [*LAYER_PALETTE]},
     )
     opacity: float = Field(default=0.8, ge=0, le=1, title="Opacity")
     size: Annotated[float, Field(gt=0, le=50)] | SkipJsonSchema[None] = Field(
