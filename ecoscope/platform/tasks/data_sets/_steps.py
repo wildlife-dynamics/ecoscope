@@ -112,6 +112,8 @@ def processing_step_schemas() -> dict[str, dict[str, Any]]:
     a step's form from it. Unlike a workflow's form, it keeps the parameters a task
     hides from that form, such as the `groupers` of `add_temporal_index`. Each schema
     stands alone: its definitions are inlined, so it has no `$ref` or `$defs`.
+    A parameter that names a column may list, under `COLUMN_KINDS_KEYWORD`, the kinds
+    of column it is meant for, such as the list columns of `explode`.
 
     The form schema of `apply_processing_steps` carries this map on its `steps`
     property, under `STEP_TASKS_KEYWORD`, which is how it reaches an editor.

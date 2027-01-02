@@ -1,7 +1,10 @@
 import numpy as np
 import pandas as pd
+from wt_registry.jsonschema import jsonschema_from_task_func
 
+from ecoscope.platform.column_roles import COLUMN_KINDS_KEYWORD
 from ecoscope.platform.indexes import AllGrouper, ValueGrouper
+from ecoscope.platform.tasks.data_sets._steps import processing_step_schemas
 from ecoscope.platform.tasks.transformation import explode, explode_for_groupers
 
 
@@ -29,6 +32,12 @@ def test_explode_keeps_the_index_by_default():
     exploded_df = explode(df, "column")
     assert exploded_df.index.tolist() == ["x", "x", "y"] and exploded_df.index.name == "key"
     assert exploded_df["column"].tolist() == ["a", "b", "c"]
+
+
+def test_explode_lists_the_kinds_of_column_that_hold_lists():
+    assert COLUMN_KINDS_KEYWORD == "ecoscope:column_kinds"
+    for schema in (jsonschema_from_task_func(explode), processing_step_schemas()["explode"]):
+        assert schema["properties"]["column_name"][COLUMN_KINDS_KEYWORD] == ["multi_category", "other"]
 
 
 def test_explode_stores_numbers_as_numbers():

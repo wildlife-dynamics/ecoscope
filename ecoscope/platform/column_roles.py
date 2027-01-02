@@ -7,6 +7,9 @@ import pandas as pd
 from pydantic import BaseModel
 
 Kind = Literal["category", "multi_category", "boolean", "text", "number", "time", "geometry", "id", "other"]
+# The keyword of a task parameter's schema that lists the kinds of column the parameter is meant for, so an
+# editor can offer only those columns. It narrows a choice; the task itself takes any column.
+COLUMN_KINDS_KEYWORD = "ecoscope:column_kinds"
 Role = Literal[
     "event_id",
     "event_type",

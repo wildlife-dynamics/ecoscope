@@ -6,17 +6,26 @@ from pydantic import Field
 from wt_registry import register
 
 from ecoscope.platform.annotations import AnyDataFrame
+from ecoscope.platform.column_roles import COLUMN_KINDS_KEYWORD, Kind
 from ecoscope.platform.indexes import AllGrouper, UserDefinedGroupers, ValueGrouper
 
 logger = logging.getLogger(__name__)
 
 MEMBER_COLUMNS = ("patrol_members", "patrol_member_names")
+# The kinds of column that can hold lists: a multi-category one, and lists nothing declared.
+_LIST_KINDS: tuple[Kind, ...] = ("multi_category", "other")
 
 
 @register()
 def explode(
     df: AnyDataFrame,
-    column_name: Annotated[str, Field(description="The column whose lists become one row per value.")],
+    column_name: Annotated[
+        str,
+        Field(
+            description="The column whose lists become one row per value.",
+            json_schema_extra={COLUMN_KINDS_KEYWORD: [*_LIST_KINDS]},
+        ),
+    ],
     ignore_index: Annotated[
         bool,
         Field(
