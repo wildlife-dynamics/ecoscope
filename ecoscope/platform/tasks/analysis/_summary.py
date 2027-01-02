@@ -7,11 +7,15 @@ from wt_registry import register
 
 from ecoscope.base.utils import coverage_area_km2
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame, CacheableModel
+from ecoscope.platform.column_roles import COLUMN_KINDS_KEYWORD, NON_GEOMETRY_KINDS, Kind
 from ecoscope.platform.tasks.analysis._aggregation import (
     get_night_day_ratio,
 )
 from ecoscope.platform.tasks.transformation._unit import UNIT_OPTIONS, Unit, with_unit
 
+# The kinds of column rows can be grouped by. A list cannot be hashed, so a multi-category column, or lists
+# nothing declared, are exploded first; geometry cannot be grouped.
+_GROUP_KINDS: tuple[Kind, ...] = ("category", "boolean", "text", "number", "time", "id")
 AggOperations = Literal[
     "sum",
     "count",
@@ -53,12 +57,27 @@ class StatSummaryParam(_BaseSummaryParam):
                             },
                         }
                     },
-                }
+                },
+                {
+                    # Sums and averages need numbers; the other statistics take any column `column` lists.
+                    "if": {
+                        "properties": {"aggregator": {"enum": ["sum", "mean", "median"]}},
+                        "required": ["aggregator"],
+                    },
+                    "then": {"properties": {"column": {COLUMN_KINDS_KEYWORD: ["number"]}}},
+                },
             ]
         },
     )
     aggregator: Annotated[AggOperations, Field(title="Statistic")]
-    column: Annotated[str, Field(title="Column", description="Column to aggregate.")]
+    column: Annotated[
+        str,
+        Field(
+            title="Column",
+            description="Column to aggregate.",
+            json_schema_extra={COLUMN_KINDS_KEYWORD: [*NON_GEOMETRY_KINDS]},
+        ),
+    ]
     decimal_places: Annotated[int | SkipJsonSchema[None], Field(default=2, title="Decimal Places")] = 2
     convert_units: Annotated[bool, Field(default=False, title="Convert Units")] = False
     original_unit: SkipJsonSchema[Unit | None] = None
@@ -203,6 +222,7 @@ def summarize_df(
         Field(
             default=None,
             description="The columns to group by. If None, the summary is calculated for the entire DataFrame.",
+            json_schema_extra={COLUMN_KINDS_KEYWORD: [*_GROUP_KINDS]},
         ),
     ] = None,
     reset_index: Annotated[

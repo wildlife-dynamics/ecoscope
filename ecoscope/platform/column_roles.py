@@ -1,5 +1,5 @@
 import re
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import geopandas as gpd  # type: ignore[import-untyped]
 import numpy as np
@@ -7,6 +7,12 @@ import pandas as pd
 from pydantic import BaseModel
 
 Kind = Literal["category", "multi_category", "boolean", "text", "number", "time", "geometry", "id", "other"]
+# The keyword of a task parameter's schema that lists the kinds of column the parameter is meant for, so an
+# editor can offer only those columns. It narrows a choice; the task itself takes any column. A model may
+# narrow the list further for some values of another field, in an `if`/`then` of its schema.
+COLUMN_KINDS_KEYWORD = "ecoscope:column_kinds"
+# Every kind but geometry, which cannot be grouped, counted or compared.
+NON_GEOMETRY_KINDS: tuple[Kind, ...] = tuple(kind for kind in get_args(Kind) if kind != "geometry")
 Role = Literal[
     "event_id",
     "event_type",

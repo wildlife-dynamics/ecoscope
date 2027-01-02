@@ -21,6 +21,7 @@ from ecoscope.platform.serde import _get_path, _persist_text
 from ecoscope.platform.tasks.analysis._summary import summarize_df
 from ecoscope.platform.tasks.data_sets._roles import advance_columns
 from ecoscope.platform.tasks.transformation._conversion import convert_values_to_timezone
+from ecoscope.platform.tasks.transformation._exploding import explode
 from ecoscope.platform.tasks.transformation._filter import filter_df
 from ecoscope.platform.tasks.transformation._indexing import add_temporal_index
 from ecoscope.platform.tasks.transformation._mapping import fill_na, map_columns, map_values
@@ -41,6 +42,7 @@ STEP_TASKS: dict[str, Callable[..., Any]] = {
         fill_na,
         convert_values_to_timezone,
         add_temporal_index,
+        explode,
         summarize_df,
     )
 }
@@ -110,6 +112,11 @@ def processing_step_schemas() -> dict[str, dict[str, Any]]:
     a step's form from it. Unlike a workflow's form, it keeps the parameters a task
     hides from that form, such as the `groupers` of `add_temporal_index`. Each schema
     stands alone: its definitions are inlined, so it has no `$ref` or `$defs`.
+    A parameter that names a column may list, under `COLUMN_KINDS_KEYWORD`, the kinds
+    of column it is meant for: the list columns of `explode`, the time column of
+    `add_temporal_index`, and for `summarize_df` the columns to group by (no lists or
+    geometry) and those to take a statistic over (any but geometry, narrowed to number
+    columns for sum, mean and median).
 
     The form schema of `apply_processing_steps` carries this map on its `steps`
     property, under `STEP_TASKS_KEYWORD`, which is how it reaches an editor.
@@ -363,6 +370,9 @@ def apply_processing_steps(
     - `add_temporal_index`: add a column per time grouper, holding a date column
       formatted its way and named `TemporalGrouper_<directive>`, for a later
       `summarize_df` to group by.
+    - `explode`: give each value of a list column, such as a multi-category one, its own
+      row, so that a later `summarize_df` can group by it. An empty list keeps one row,
+      with a missing value.
     - `summarize_df`: replace the rows with one row per group, holding its statistics.
       A statistic cannot be taken over a column the rows are grouped by.
 

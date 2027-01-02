@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 import pandas as pd
 from pydantic import Field
@@ -51,14 +51,46 @@ _SLICE_LABEL_OPTIONS = (
 )
 
 
-def _statistic_param(statistic: Statistic, dataframe: pd.DataFrame) -> StatSummaryParam:
+_NUMBER_KINDS = ("integer", "floating", "mixed-integer-float")
+
+
+def _hashable(values: pd.Series) -> pd.Series:
+    """`values` as they are if they can be counted as unique values, else each one as its text."""
+    try:
+        values.nunique()
+    except TypeError:  # lists and dicts are not hashable
+        return values.where(values.isna(), values.map(str))
+    return values
+
+
+def _number_values(values: pd.Series, problem: str) -> pd.Series:
+    """`values` as numbers; raises `problem` for a column that does not hold numbers."""
+    # Decimals and numbers stored as objects become floats. Text that looks like numbers stays text.
+    kind = pd.api.types.infer_dtype(values)
+    if kind == "decimal" or (values.dtype == object and kind in _NUMBER_KINDS):
+        # Converted by position, since the index may repeat a label.
+        floats = values.to_numpy(dtype="float64", na_value=float("nan"))
+        values = pd.Series(floats, index=values.index, name=values.name)
+    if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
+        raise ValueError(problem)
+    return values
+
+
+def _summary_input(statistic: Statistic, dataframe: pd.DataFrame) -> tuple[pd.DataFrame, StatSummaryParam]:
+    """The dataframe with a value column the statistic can summarize, and the statistic as a metric."""
+    column = "value"
     if statistic == "count":
         column = "category"
-    elif "value" in dataframe.columns:
-        column = "value"
-    else:
-        raise ValueError("Value: choose a number column, or set Statistic to Count.")
-    return StatSummaryParam(display_name=_STATISTIC_TITLES[statistic], aggregator=statistic, column=column)
+    elif "value" not in dataframe.columns:
+        wanted = "column" if statistic == "nunique" else "number column"
+        raise ValueError(f"Value: choose a {wanted}, or set Statistic to Count.")
+    elif statistic == "nunique":
+        dataframe = dataframe.assign(value=_hashable(dataframe["value"]))
+    elif dataframe["value"].dtype != object or dataframe["value"].notna().any():
+        # An object column without values says nothing about its kind, so it is drawn as no values.
+        problem = "Value: choose a number column, or set Statistic to Count or Unique count."
+        dataframe = dataframe.assign(value=_number_values(dataframe["value"], problem))
+    return dataframe, StatSummaryParam(display_name=_STATISTIC_TITLES[statistic], aggregator=statistic, column=column)
 
 
 @register()
@@ -119,6 +151,8 @@ def draw_general_chart(
     x axis: a time, number or category column), and optionally `value` and `series`.
     A `series` column splits the chart into one series per value, and rows without one
     are drawn as a "No value" series; without the column the chart draws a single series.
+    Unique count takes a `value` column of any kind and leaves out missing values; the
+    other statistics need a number column. Count does not read the `value` column.
     Time settings are ignored when the x axis is not a time column.
 
     Args:
@@ -138,8 +172,8 @@ def draw_general_chart(
     """
     is_time = pd.api.types.is_datetime64_any_dtype(dataframe["category"])
 
-    metric = _statistic_param(statistic, dataframe)
-    series_column = "series" if "series" in dataframe.columns else None
+    frame, metric = _summary_input(statistic, dataframe)
+    series_column = "series" if "series" in frame.columns else None
 
     if not is_time or time_interval == "none":
         interval = None
@@ -154,11 +188,11 @@ def draw_general_chart(
         layout_style = layout
     else:
         # grouping drops nulls, which would leave rows out of the chart's totals
-        series = dataframe[series_column]
-        dataframe = dataframe.assign(series=series.astype(object).where(series.notna(), NO_VALUE_LABEL))
+        series = frame[series_column]
+        frame = frame.assign(series=series.astype(object).where(series.notna(), NO_VALUE_LABEL))
 
     return draw_chart(
-        dataframe=dataframe,
+        dataframe=cast(DataFrame[JsonSerializableDataFrameModel], frame),
         x_axis="category",
         figures=[ChartFigure(metric=metric, chart_type=chart_type)],
         time_interval=interval,
@@ -169,7 +203,7 @@ def draw_general_chart(
         layout_style=layout_style,
         output_type=output_type,
         widget_id=widget_id,
-        sort_categories=not is_time and not pd.api.types.is_numeric_dtype(dataframe["category"]),
+        sort_categories=not is_time and not pd.api.types.is_numeric_dtype(frame["category"]),
     )
 
 
@@ -218,6 +252,8 @@ def draw_general_pie_chart(
 
     The dataframe holds the columns bound to the chart's slots: `category` and
     optionally `value`. Rows without a category are dropped.
+    Unique count takes a `value` column of any kind and leaves out missing values; the
+    other statistics need a number column. Count does not read the `value` column.
 
     Args:
     dataframe (pd.DataFrame): The input dataframe.
@@ -232,9 +268,9 @@ def draw_general_pie_chart(
     """
     from ecoscope.plotting import pie_chart
 
-    metric = _statistic_param(statistic, dataframe)
-    dataframe = dataframe.loc[dataframe["category"].notna()]
-    groups = sorted(dataframe.groupby("category"), key=lambda group: str(group[0]))
+    frame, metric = _summary_input(statistic, dataframe)
+    frame = frame.loc[frame["category"].notna()]
+    groups = sorted(frame.groupby("category"), key=lambda group: str(group[0]))
     slices = pd.DataFrame(
         {
             "label": [str(category) for category, _ in groups],

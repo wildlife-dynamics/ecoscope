@@ -13,9 +13,11 @@ from ecoscope.platform.data_sets import MANIFEST_FILENAME, DataSetSchemaError
 from ecoscope.platform.tasks.data_sets import MapLayerTable, gather_data_sets, slots_of
 from ecoscope.platform.tasks.results import MapLayer, create_map_layers, draw_map
 from ecoscope.platform.tasks.results._map_layers import (
+    DEFAULT_COLORS_KEYWORD,
     LAYER_PALETTE,
     LAYERS_LEGEND_TITLE,
     NO_VALUE_LABEL,
+    _rgba,
     _split_by_geometry_type,
 )
 
@@ -216,6 +218,34 @@ def test_the_form_lists_layers_each_with_a_source_and_a_colour(root):
     assert item["properties"]["color"]["format"] == "color"
     assert [s.slot for s in slots_of(MapLayerTable)] == ["geometry", "color_by"]
     assert slots_of(MapLayerTable)[1].choice_only
+
+
+def test_the_form_carries_the_colours_given_to_layers_without_one():
+    color = jsonschema_from_task_func(create_map_layers)["$defs"]["MapLayer"]["properties"]["color"]
+    assert DEFAULT_COLORS_KEYWORD == "ecoscope:default_colors"
+    assert color[DEFAULT_COLORS_KEYWORD] == LAYER_PALETTE
+    assert color["format"] == "color" and color["type"] == "string"
+
+
+def test_a_layer_without_a_colour_is_drawn_with_the_forms_colour_at_its_position(root):
+    color = jsonschema_from_task_func(create_map_layers)["$defs"]["MapLayer"]["properties"]["color"]
+    published = color[DEFAULT_COLORS_KEYWORD]
+    # A layer that sets a colour, is coloured by a column or is not drawn takes a place all the same.
+    taken = [
+        layer("roads", color="#000000", show_in_legend=False),
+        layer("sightings", columns={"color_by": "species"}, show_in_legend=False),
+        layer("nowhere"),
+    ]
+    # Two more than the colours there are, so the last two start over.
+    rest = range(4, len(published) + 2)
+    empty = [layer("everything" if i == 4 else "zones", name=str(i)) for i in rest]
+    layers = create_map_layers(layers=[layer("zones", name="0"), *taken, *empty], **root)
+    legend = next(d.legend for d in layers if d.legend)
+    assert [(v.label, v.color) for v in legend.values] == [(str(i), published[i % len(published)]) for i in [0, *rest]]
+    # The parts of a layer that mixes geometries share its place, and so its colour.
+    mixed = [d.geodataframe for d in layers if "label" in d.geodataframe]
+    assert len(mixed) == 3
+    assert {c for part in mixed for c in part["layer_color"]} == {_rgba(published[4])}
 
 
 @pytest.mark.parametrize("style", [{"color": "red"}, {"size": 0}, {"opacity": 2}])

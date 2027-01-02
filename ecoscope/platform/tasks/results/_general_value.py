@@ -1,23 +1,14 @@
 from typing import Annotated
 
-import pandas as pd
 from pydantic import Field
 from wt_registry import register
 
 from ecoscope.platform.annotations import DataFrame, JsonSerializableDataFrameModel
 from ecoscope.platform.tasks.config.set_chart import _one_of
-from ecoscope.platform.tasks.results._general_chart import _STATISTIC_TITLES, Statistic
+from ecoscope.platform.tasks.results._general_chart import _STATISTIC_TITLES, Statistic, _hashable, _number_values
 from ecoscope.platform.tasks.transformation._unit import Quantity
 
 _STATISTICS: tuple[Statistic, ...] = ("count", "sum", "mean", "min", "max", "median", "nunique")
-_NUMBER_KINDS = ("integer", "floating", "mixed-integer-float")
-
-
-def _unique_count(values: pd.Series) -> int:
-    try:
-        return values.nunique()
-    except TypeError:  # lists and dicts are not hashable
-        return values.dropna().map(str).nunique()
 
 
 @register()
@@ -76,15 +67,10 @@ def summarize_general_value(
 
     values = dataframe["value"]
     if statistic == "nunique":
-        return Quantity(value=_unique_count(values), unit=label, decimal_places=0)
+        return Quantity(value=_hashable(values).nunique(), unit=label, decimal_places=0)
     if values.isna().all():
         return None
-    # Decimals and numbers stored as objects become floats. Text that looks like numbers stays text.
-    kind = pd.api.types.infer_dtype(values)
-    if kind == "decimal" or (values.dtype == object and kind in _NUMBER_KINDS):
-        values = values.dropna().astype("float64")
-    if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
-        raise ValueError("Column: choose a number column, or set Statistic to Count or Unique count.")
+    values = _number_values(values, "Column: choose a number column, or set Statistic to Count or Unique count.")
     result = values.agg(statistic)
     # A numpy number cannot be written as JSON.
     return Quantity(

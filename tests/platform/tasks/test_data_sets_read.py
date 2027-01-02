@@ -787,7 +787,11 @@ def test_the_line_chart_read_form_has_a_column_per_slot():
 
 COLUMNS_HELP = "Choose the columns the chart reads from the table."
 X_AXIS_HELP = "The column along the bottom of the chart: a time, number or category column."
-VALUE_HELP = "Optional. The number column the Statistic summarizes. Leave empty to count rows."
+VALUE_HELP = (
+    "Optional. The column the Statistic summarizes: any column for Unique count, a number column "
+    "for the others. Leave empty to count rows."
+)
+VALUE_KINDS = ["number", "category", "multi_category", "boolean", "text", "time", "id", "other"]
 
 
 @pytest.mark.parametrize(
@@ -828,6 +832,38 @@ def test_a_chart_read_form_explains_its_columns(task, model, descriptions):
         "category"
     }
     assert all("description" not in column[COLUMN_SLOT] for column in columns.values())
+    assert columns["value"][COLUMN_SLOT]["kind"] == VALUE_KINDS
+
+
+@pytest.mark.parametrize(
+    "task, model",
+    [
+        (read_bar_chart_table, BarChartTable),
+        (read_line_chart_table, LineChartTable),
+        (read_pie_chart_table, PieChartTable),
+    ],
+)
+@pytest.mark.parametrize("column", ["day", "event_id", "count"])
+def test_a_chart_reads_a_value_column_of_any_kind(tmp_path, task, model, column):
+    frame = day_table().assign(event_id=["e1", "e2"])
+    roots = chart_roots(tmp_path, frame, {**DAY_KINDS, "event_id": "id"})
+    df = task(
+        data_set_roots=roots,
+        source=model(data_set="d", table="t", columns={"category": "patrol_type", "value": column}),
+    )
+    assert list(df.columns) == ["category", "value"]
+    assert df["value"].tolist() == frame[column].tolist()
+
+
+def test_a_chart_read_refuses_a_geometry_value_column(tmp_path):
+    from shapely.geometry import Point
+
+    frame = gpd.GeoDataFrame({"patrol_type": ["foot"]}, geometry=[Point(0, 0)], crs="EPSG:4326")
+    roots = chart_roots(tmp_path, frame, {"patrol_type": "category", "geometry": "geometry"})
+    with pytest.raises(DataSetSchemaError, match=r"Value \(column_unfit\) in table t of d"):
+        read_bar_chart_table(
+            data_set_roots=roots, source=BarChartTable(data_set="d", table="t", columns={"value": "geometry"})
+        )
 
 
 @pytest.mark.parametrize(
