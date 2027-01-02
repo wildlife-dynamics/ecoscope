@@ -155,3 +155,8 @@ def test_the_form_lists_statistic_decimals_and_unit():
         "Unique count",
     ]
     assert properties["decimal_places"]["minimum"] == 0
+
+
+def test_a_number_column_is_summarized_under_a_repeated_index():
+    df = pd.DataFrame({"value": [Decimal("1.5"), Decimal("2"), None]}, index=[0, 0, 1])
+    assert summarize_general_value(df, statistic="sum").value == 3.5

@@ -68,7 +68,9 @@ def _number_values(values: pd.Series, problem: str) -> pd.Series:
     # Decimals and numbers stored as objects become floats. Text that looks like numbers stays text.
     kind = pd.api.types.infer_dtype(values)
     if kind == "decimal" or (values.dtype == object and kind in _NUMBER_KINDS):
-        values = values.dropna().astype("float64").reindex(values.index)
+        # Converted by position, since the index may repeat a label.
+        floats = values.to_numpy(dtype="float64", na_value=float("nan"))
+        values = pd.Series(floats, index=values.index, name=values.name)
     if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
         raise ValueError(problem)
     return values
@@ -84,7 +86,8 @@ def _summary_input(statistic: Statistic, dataframe: pd.DataFrame) -> tuple[pd.Da
         raise ValueError(f"Value: choose a {wanted}, or set Statistic to Count.")
     elif statistic == "nunique":
         dataframe = dataframe.assign(value=_hashable(dataframe["value"]))
-    elif not dataframe["value"].isna().all():
+    elif dataframe["value"].dtype != object or dataframe["value"].notna().any():
+        # An object column without values says nothing about its kind, so it is drawn as no values.
         problem = "Value: choose a number column, or set Statistic to Count or Unique count."
         dataframe = dataframe.assign(value=_number_values(dataframe["value"], problem))
     return dataframe, StatSummaryParam(display_name=_STATISTIC_TITLES[statistic], aggregator=statistic, column=column)

@@ -31,6 +31,23 @@ def test_explode_keeps_the_index_by_default():
     assert exploded_df["column"].tolist() == ["a", "b", "c"]
 
 
+def test_explode_stores_numbers_as_numbers():
+    df = pd.DataFrame({"column": [[1, 2], [3], []]}, index=[0, 0, 1])
+
+    exploded_df = explode(df, "column")
+    assert exploded_df["column"].dtype == "float64"
+    assert exploded_df.index.tolist() == [0, 0, 0, 1]
+    assert exploded_df["column"].tolist()[:3] == [1.0, 2.0, 3.0]
+
+
+def test_explode_numbering_the_rows_keeps_a_named_index_level_as_a_column():
+    df = pd.DataFrame({"column": [["a", "b"], ["c"]]}, index=pd.Index(["x", "y"], name="site"))
+
+    exploded_df = explode(df, "column", ignore_index=True)
+    expected_df = pd.DataFrame({"site": ["x", "x", "y"], "column": ["a", "b", "c"]})
+    pd.testing.assert_frame_equal(exploded_df, expected_df)
+
+
 def test_explode_for_groupers_explodes_only_selected_list_columns():
     df = pd.DataFrame(
         {

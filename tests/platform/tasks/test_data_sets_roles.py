@@ -4,6 +4,7 @@ import pytest
 from ecoscope.platform.column_roles import ColumnDescription, ColumnOption
 from ecoscope.platform.tasks.data_sets._roles import advance_columns
 from ecoscope.platform.tasks.data_sets._steps import _parse
+from ecoscope.platform.tasks.transformation import explode
 
 
 def _col(name, kind, **extra):
@@ -353,3 +354,10 @@ def test_explode_makes_a_multi_category_column_a_category_and_leaves_the_rest():
 
     out = advance_columns([SPECIES, tags], "explode", {"column_name": "Species"}, frame)
     assert [c.kind for c in out[:2]] == ["category", "multi_category"]
+
+
+def test_explode_describes_undeclared_number_lists_as_a_number_column():
+    counts = _col("counts", "other")
+    frame = explode(pd.DataFrame({"counts": [[1, 2], [3], []]}), "counts")
+    out = advance_columns([counts], "explode", {"column_name": "counts"}, frame)
+    assert (out[0].kind, out[0].label) == ("number", counts.label)

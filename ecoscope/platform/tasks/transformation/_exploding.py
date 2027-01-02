@@ -22,6 +22,7 @@ def explode(
         Field(
             description=(
                 "Number the rows 0, 1, 2, ... instead of repeating a row's index for each of its values. "
+                "Named index levels (such as a month added by add_temporal_index) become columns. "
                 "Default is False."
             )
         ),
@@ -30,12 +31,19 @@ def explode(
     """Give each value of a list column its own row, repeating the row's other columns.
 
     A value that is not a list keeps its row as it is. An empty list keeps one row, with a
-    missing value.
+    missing value. The values are stored as their own type, so lists of numbers give a
+    number column.
     """
-    return cast(
-        AnyDataFrame,
-        df.explode(column_name, ignore_index),
-    )
+    result = df.explode(column_name)
+    # pandas leaves the values stored as objects, which would hide numbers and times.
+    result[column_name] = result[column_name].infer_objects()
+    if ignore_index:
+        # Named levels hold data, so they become columns. Unnamed levels are only row numbers.
+        named = [name for name in result.index.names if name is not None]
+        if named:
+            result = result.reset_index(level=named)
+        result = result.reset_index(drop=True)
+    return cast(AnyDataFrame, result)
 
 
 @register()

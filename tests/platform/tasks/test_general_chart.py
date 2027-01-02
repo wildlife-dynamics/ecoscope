@@ -1,4 +1,5 @@
 import base64
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -401,3 +402,24 @@ def test_a_number_statistic_of_a_value_column_without_values_draws_no_error():
     df = pd.DataFrame({"category": ["a", "b"], "value": [None, None]})
 
     assert [x for _, x, _ in _traces(dataframe=df, chart_type="bar", statistic="sum")] == [["a", "b"]]
+
+
+@pytest.mark.parametrize("statistic", ["sum", "mean", "min", "max", "median"])
+@pytest.mark.parametrize(
+    "values",
+    [pd.to_datetime([None, None], utc=True), pd.array([None, None], dtype="string")],
+    ids=["time", "text"],
+)
+def test_a_number_statistic_of_a_time_or_text_column_without_values_names_the_fix(statistic, values):
+    df = pd.DataFrame({"category": ["a", "b"], "value": values})
+
+    with pytest.raises(ValueError, match=NOT_A_NUMBER):
+        draw_general_chart(dataframe=df, chart_type="bar", statistic=statistic)
+    with pytest.raises(ValueError, match=NOT_A_NUMBER):
+        draw_general_pie_chart(dataframe=df, statistic=statistic)
+
+
+def test_a_number_statistic_takes_object_numbers_under_a_repeated_index():
+    df = pd.DataFrame({"category": ["a", "a", "b"], "value": [Decimal("1.5"), Decimal("2"), None]}, index=[0, 0, 1])
+
+    assert _traces(dataframe=df, chart_type="bar", statistic="sum") == [("Sum", ["a", "b"], [3.5, 0])]
