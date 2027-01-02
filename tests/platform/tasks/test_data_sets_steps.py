@@ -784,3 +784,27 @@ def test_an_exploded_list_column_nothing_declared_is_described_by_its_values(tmp
     apply(tagged, tmp_path, step("explode", column_name="tags"))
     source, exploded = ({c["name"]: c for c in entry["columns"]}["tags"] for entry in preview(tmp_path)["steps"])
     assert (source["kind"], exploded["kind"], exploded["label"]) == ("other", "text", "Tags")
+
+
+def test_step_schemas_list_the_kinds_of_column_a_parameter_is_meant_for():
+    schemas = processing_step_schemas()
+    kinds = "ecoscope:column_kinds"
+    but_geometry = ["category", "multi_category", "boolean", "text", "number", "time", "id", "other"]
+
+    assert schemas["explode"]["properties"]["column_name"][kinds] == ["multi_category", "other"]
+    assert schemas["add_temporal_index"]["properties"]["time_col"][kinds] == ["time"]
+    assert schemas["summarize_df"]["properties"]["groupby_cols"][kinds] == but_geometry
+
+    statistic = next(
+        option
+        for option in schemas["summarize_df"]["properties"]["summary_params"]["items"]["oneOf"]
+        if option["title"] == "Statistic"
+    )
+    assert statistic["properties"]["column"][kinds] == but_geometry
+    # Sum, mean and median narrow the column to numbers.
+    assert {
+        "if": {"properties": {"aggregator": {"enum": ["sum", "mean", "median"]}}, "required": ["aggregator"]},
+        "then": {"properties": {"column": {kinds: ["number"]}}},
+    } in statistic["allOf"]
+    # A parameter with no such rule, such as the column a filter tests, lists none.
+    assert kinds not in schemas["filter_df"]["properties"]["column_name"]

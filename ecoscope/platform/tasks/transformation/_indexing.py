@@ -4,6 +4,7 @@ from pydantic import Field, TypeAdapter
 from wt_registry import register
 
 from ecoscope.platform.annotations import AdvancedField, AnyDataFrame, AnyGeoDataFrame
+from ecoscope.platform.column_roles import COLUMN_KINDS_KEYWORD
 from ecoscope.platform.indexes import (
     AllGrouper,
     SpatialGrouper,
@@ -25,7 +26,13 @@ FeatureGroupId: TypeAlias = str
 @register()
 def add_temporal_index(
     df: Annotated[AnyDataFrame, Field(description="The dataframe to add the temporal index to.")],
-    time_col: Annotated[str, Field(description="The name of the column containing time data.")],
+    time_col: Annotated[
+        str,
+        Field(
+            description="The name of the column containing time data.",
+            json_schema_extra={COLUMN_KINDS_KEYWORD: ["time"]},
+        ),
+    ],
     groupers: Annotated[
         AllGrouper | UserDefinedGroupers,
         Field(
