@@ -793,7 +793,15 @@ def test_step_schemas_list_the_kinds_of_column_a_parameter_is_meant_for():
 
     assert schemas["explode"]["properties"]["column_name"][kinds] == ["multi_category", "other"]
     assert schemas["add_temporal_index"]["properties"]["time_col"][kinds] == ["time"]
-    assert schemas["summarize_df"]["properties"]["groupby_cols"][kinds] == but_geometry
+    # Lists cannot be grouped by: they are exploded first.
+    assert schemas["summarize_df"]["properties"]["groupby_cols"][kinds] == [
+        "category",
+        "boolean",
+        "text",
+        "number",
+        "time",
+        "id",
+    ]
 
     statistic = next(
         option

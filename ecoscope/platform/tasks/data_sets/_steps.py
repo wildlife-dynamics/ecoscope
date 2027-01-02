@@ -114,8 +114,9 @@ def processing_step_schemas() -> dict[str, dict[str, Any]]:
     stands alone: its definitions are inlined, so it has no `$ref` or `$defs`.
     A parameter that names a column may list, under `COLUMN_KINDS_KEYWORD`, the kinds
     of column it is meant for: the list columns of `explode`, the time column of
-    `add_temporal_index`, and for `summarize_df` any column but geometry to group by or
-    take a statistic over, narrowed to number columns for sum, mean and median.
+    `add_temporal_index`, and for `summarize_df` the columns to group by (no lists or
+    geometry) and those to take a statistic over (any but geometry, narrowed to number
+    columns for sum, mean and median).
 
     The form schema of `apply_processing_steps` carries this map on its `steps`
     property, under `STEP_TASKS_KEYWORD`, which is how it reaches an editor.
